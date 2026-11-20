@@ -444,6 +444,7 @@ fn route(req: &Request, auth_token: &str, handler: &McpHandler) -> Response {
         ("POST", "/api/plugins/restart") => super::plugins::api_restart(&parse_json_body(&req.body)),
         ("POST", "/api/plugins/remove") => super::plugins::api_remove(&parse_json_body(&req.body)),
         ("POST", "/api/plugins/bind") => super::plugins::api_bind(&parse_json_body(&req.body)),
+        ("POST", "/api/plugins/settings") => super::plugins::api_settings(&parse_json_body(&req.body)),
         ("POST", "/api/shells/install") => api_shell_install(&req.body),
         ("POST", "/api/shells/default") => api_shell_default_set(&req.body),
         ("POST", "/api/proxy") => api_proxy(handler, &req.body),
