@@ -1565,14 +1565,14 @@ impl App {
             .map(str::to_string);
         let shape = crate::terminal::Shape::from_config(config);
         let settings = unterm_services::settings::Settings::from_config(config);
-        // 12px either side and 8 above and below, in logical pixels: text
-        // that starts 6px from the frame reads cramped next to Windows
-        // Terminal's 8 and Rio's 10. A configured value still wins.
+        // Liquid Obsidian inset breathing padding: 20px left/right and 16px
+        // top/bottom in logical pixels so terminal text sits comfortably
+        // inside the inset rounded floating obsidian canvas.
         let padding = |key: &str| {
             let default = if key.ends_with("left") || key.ends_with("right") {
-                12.0
+                20.0
             } else {
-                8.0
+                16.0
             };
             config
                 .float_of(key)
@@ -2112,6 +2112,53 @@ impl App {
                 tex_right: uv[2],
                 tex_bottom: uv[3],
             });
+        }
+        // Liquid Obsidian Inset Floating Canvas: fill the terminal viewport's
+        // outer shell with smoked-glass `chrome.surface`, then carve an inset
+        // rounded dark-obsidian canvas card with a 1px specular glass rim.
+        {
+            let metrics = self.window.font.metrics();
+            let pt = self.chrome_pt();
+            let chrome = self.chrome();
+            let shell_left = self.dock_width(metrics);
+            let shell_top = self.top_bar_height();
+            let shell_right = (window_width - self.git_panel_width_for(window_width)).max(shell_left);
+            let shell_bottom = (self.window_height() - self.status_bar_height()).max(shell_top);
+            let shell_w = (shell_right - shell_left).max(0.0);
+            let shell_h = (shell_bottom - shell_top).max(0.0);
+            if shell_w > 0.0 && shell_h > 0.0 {
+                quads.backgrounds.push(unterm_render::quads::Quad {
+                    left: shell_left,
+                    top: shell_top,
+                    width: shell_w,
+                    height: shell_h,
+                    color: chrome.surface,
+                });
+                let margin = (7.0 * pt).round();
+                let canvas_left = shell_left + margin;
+                let canvas_top = shell_top + (margin * 0.5).round();
+                let canvas_w = (shell_w - margin * 2.0).max(1.0);
+                let canvas_h = (shell_h - margin * 1.5).max(1.0);
+                let canvas_r = (11.0 * pt).round();
+                // 1px specular glass rim around the inset obsidian canvas
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    canvas_left - 1.0,
+                    canvas_top - 1.0,
+                    canvas_w + 2.0,
+                    canvas_h + 2.0,
+                    canvas_r + 1.0,
+                    chrome.selected_outline,
+                ));
+                // Deep obsidian floating canvas interior
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    canvas_left,
+                    canvas_top,
+                    canvas_w,
+                    canvas_h,
+                    canvas_r,
+                    self.window.colors.background,
+                ));
+            }
         }
         let cursor = self.cursor_style;
         let solid_cursor = self.cursor_is_solid();
@@ -5245,15 +5292,6 @@ impl App {
             height,
             color: chrome.surface,
         });
-        // A hairline under it, so the bar and the terminal read as two surfaces
-        // of one window rather than one surface with a seam.
-        quads.backgrounds.push(unterm_render::quads::Quad {
-            left: 0.0,
-            top: height - 1.0,
-            width: window_width,
-            height: 1.0,
-            color: chrome.outer_edge,
-        });
 
         let bar = self.top_bar(window_width);
         let hovered = self.hovered_top_bar_item();
@@ -5562,28 +5600,46 @@ impl App {
                 // full strength, as 0.57.4 set it.
                 crate::topbar::Item::Wordmark => foreground,
                 crate::topbar::Item::Stats => chrome.dim_text,
-                // The title is context, not a label to read first: it
-                // sits below the brand and the tally in the bar's own
-                // order of voices, framed by a subtle centered pill.
+                // Liquid Obsidian Dynamic Island capsule: full-pill dark smoked
+                // glass with a 1px specular rim and warm orange status dot.
                 crate::topbar::Item::Title => {
-                    let pad_x = (8.0 * pt).round();
-                    let inset = (3.5 * pt).round();
+                    let pad_x = (12.0 * pt).round();
+                    let inset = (3.0 * pt).round();
                     let pill_h = (height - inset * 2.0).max(1.0);
+                    let pill_r = pill_h / 2.0;
+                    let dot_d = (5.5 * pt).round().max(4.0);
+                    let dot_gap = (6.0 * pt).round();
+                    let pill_left = piece.left - pad_x - dot_d - dot_gap;
+                    let pill_w = piece.width + pad_x * 2.0 + dot_d + dot_gap;
+                    let mut island_bg = self.window.colors.background;
+                    island_bg[3] = 0.88;
                     quads.backgrounds.extend(unterm_render::rounded::panel(
-                        piece.left - pad_x,
-                        inset,
-                        piece.width + pad_x * 2.0,
-                        pill_h,
-                        radius,
-                        chrome.group_bg,
+                        pill_left - 1.0,
+                        inset - 1.0,
+                        pill_w + 2.0,
+                        pill_h + 2.0,
+                        pill_r + 1.0,
+                        chrome.selected_outline,
                     ));
-                    let mut quiet = chrome.dim_text;
-                    if crate::topbar::native_traffic_lights()
-                        || crate::window_buttons::style() != crate::window_buttons::Style::Fluent
-                    {
-                        quiet[3] *= 0.85;
-                    }
-                    quiet
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        pill_left,
+                        inset,
+                        pill_w,
+                        pill_h,
+                        pill_r,
+                        island_bg,
+                    ));
+                    let dot_x = pill_left + pad_x;
+                    let dot_y = inset + ((pill_h - dot_d) / 2.0).round();
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        dot_x,
+                        dot_y,
+                        dot_d,
+                        dot_d,
+                        dot_d / 2.0,
+                        chrome.focus_rail,
+                    ));
+                    foreground
                 }
                 crate::topbar::Item::Cockpit if cockpit_waiting => {
                     crate::cockpit::Badge::NeedsYou.color()
