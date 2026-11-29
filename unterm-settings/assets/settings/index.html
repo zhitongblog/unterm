@@ -6,12 +6,12 @@
     <title>Unterm Settings</title>
     <script src="/static/tailwind.js"></script>
     <script>
-      // Unterm "Notion Dark" palette — mirrors the marketing site + the app's
-      // own theme. Semantic tokens so the whole settings UI re-themes here.
+      // Unterm "Liquid Obsidian × SoloMD Warm Orange" palette — mirrors the
+      // desktop smoked-glass shell + inset obsidian canvas + warm ember accent.
       tailwind.config = { theme: { extend: { colors: { notion: {
-        bg: "#191919", surface: "#232322", sunken: "#141413", ink: "#f2f1ee",
-        muted: "#b8b7b1", faint: "#8a8983", border: "#33322f", borderStrong: "#494841",
-        green: "#4dab9a", teal: "#6fccb8", blue: "#7bb4dd", selbg: "#2c2c2c"
+        bg: "#0e0e0c", surface: "#17181c", sunken: "#121316", ink: "#f4f1ea",
+        muted: "#a6a39c", faint: "#7a7872", border: "rgba(255,255,255,0.08)", borderStrong: "rgba(255,255,255,0.16)",
+        green: "#ea580c", teal: "#ff9f40", blue: "#fb923c", selbg: "rgba(255,159,64,0.14)"
       } } } } };
     </script>
     <!-- Load our controller before Alpine so untermSettings() resolves

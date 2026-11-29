@@ -1,8 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Optical master for 16-64 px: flat tones, heavier U and larger prompt. -->
-  <rect width="64" height="64" rx="14" fill="#0B1113"/>
-  <rect x=".5" y=".5" width="63" height="63" rx="13.5" fill="none" stroke="#FFFFFF" stroke-opacity=".09"/>
-  <path d="M20.5 14.5V35c0 10.5 5 15.5 13.5 15.5 8.5 0 12.5-5 12.5-12.5" fill="none" stroke="#EDF2EE" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="20.5" cy="14.5" r="3.75" fill="#77D9C1"/>
-  <path d="m41.5 32 7 6-7 6" fill="none" stroke="#55C6AA" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Unterm">
+  <defs>
+    <linearGradient id="bgS" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1C1F27"/>
+      <stop offset="100%" stop-color="#0B0C10"/>
+    </linearGradient>
+    <linearGradient id="emberS" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FF9F40"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+  </defs>
+  <!-- Optical master for 16-64px: bolder glass panes + larger SoloMD orange cursor -->
+  <rect x="2" y="2" width="60" height="60" rx="14.5" fill="url(#bgS)" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.6"/>
+  <rect x="23" y="13" width="28.5" height="25" rx="6.5" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="1.8"/>
+  <rect x="12" y="23.5" width="33" height="27" rx="7" fill="#171A22" stroke="#FFFFFF" stroke-opacity="0.44" stroke-width="1.8"/>
+  <rect x="18.5" y="40" width="14" height="5" rx="2.5" fill="url(#emberS)"/>
 </svg>

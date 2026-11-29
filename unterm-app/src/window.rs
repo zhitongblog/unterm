@@ -15386,7 +15386,7 @@ impl App {
         quads: &mut unterm_render::quads::FrameQuads,
     ) {
         let scale = self.window.scale.max(0.5);
-        let radius = (8.0 * scale).round();
+        let radius = (12.0 * scale).round();
         let ease = self
             .window
             .flyout_opened_at

@@ -56,29 +56,28 @@ pub fn chrome(background: [f32; 4], foreground: [f32; 4]) -> Chrome {
     let is_light = is_light_surface(background);
     let is_warm = foreground[0] > foreground[2] + 0.008;
 
-    // Linear-light mixing is visually stronger than the numeric amount
-    // suggests, so dark schemes need a measured lift to separate the chrome
-    // frame from the terminal canvas without turning into a heavy slab.
-    let surface = mix(background, foreground, if is_light { 0.032 } else { 0.028 });
+    // Liquid Obsidian smoked-glass lift: the outer chrome shell sits noticeably
+    // lighter than the inset dark obsidian canvas (`#0e0e0c`) so the terminal
+    // reads as a floating dark glass well framed by translucent smoked chrome.
+    let surface = mix(background, foreground, if is_light { 0.036 } else { 0.046 });
     let hover_bg = if is_light {
-        mix(background, foreground, 0.065)
+        mix(background, foreground, 0.072)
     } else {
-        mix(surface, foreground, 0.036)
+        mix(surface, foreground, 0.052)
     };
     let selected_bg = if is_light {
-        mix(background, foreground, 0.098)
+        mix(background, foreground, 0.110)
     } else {
-        mix(surface, foreground, 0.075)
+        mix(surface, foreground, 0.095)
     };
 
-    // Theme-harmonized focus accent: warm themes (Agent Inbox, Notion Dark,
-    // Notion Light) use waiting amber/bronze; cool/neutral themes (Standard,
-    // Midnight, Daylight, Classic) use luminous teal / ocean teal. Both keep
-    // >= 3.5:1 contrast against `selected_bg`.
+    // Theme-harmonized focus accent: warm themes (Liquid Obsidian, Notion Dark,
+    // Notion Light) use SoloMD warm ember orange (`#ff9f40` / `#ea580c`);
+    // cool/neutral themes keep luminous teal. Both keep >= 3.5:1 contrast.
     let focus_rail = match (is_light, is_warm) {
-        (true, true) => srgb(0x8a, 0x65, 0x19),
+        (true, true) => srgb(0xc2, 0x41, 0x0c),
         (true, false) => srgb(0x0b, 0x6e, 0x63),
-        (false, true) => srgb(0xe8, 0xb3, 0x4b),
+        (false, true) => srgb(0xff, 0x9f, 0x40),
         (false, false) => srgb(0x2d, 0xd4, 0xbf),
     };
 
@@ -112,9 +111,9 @@ pub fn chrome(background: [f32; 4], foreground: [f32; 4]) -> Chrome {
         // nobody saw -- the chrome then read as one undivided grey area
         // with the terminal cut out of it. Strong enough to find, still
         // far too quiet to be a border.
-        outer_edge: with_alpha(foreground, if is_light { 0.20 } else { 0.16 }),
-        inner_highlight: with_alpha(foreground, if is_light { 0.06 } else { 0.05 }),
-        selected_outline: with_alpha(foreground, if is_light { 0.14 } else { 0.12 }),
+        outer_edge: with_alpha(foreground, if is_light { 0.20 } else { 0.14 }),
+        inner_highlight: with_alpha(foreground, if is_light { 0.08 } else { 0.085 }),
+        selected_outline: with_alpha(foreground, if is_light { 0.16 } else { 0.18 }),
         dim_text: with_alpha(foreground, if is_light { 0.72 } else { 0.74 }),
         hover_bg,
         selected_bg,

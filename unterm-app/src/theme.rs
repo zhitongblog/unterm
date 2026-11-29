@@ -34,43 +34,36 @@ pub struct Theme {
 
 /// Every theme, in the order the picker lists them.
 pub const THEMES: &[Theme] = &[
-    // The inbox design's own scheme, and the default: the deep neutral
-    // ground the amber status language was tuned against.
+    // Liquid Obsidian × SoloMD Warm Ember Orange: the flagship default theme.
+    // Deep warm obsidian ground (`#0e0e0c`) with smoked-glass chrome lift and
+    // SoloMD signature warm orange (`#ff9f40`) for cursor and active AI focus.
     Theme {
         id: "agent-inbox",
-        name: "Agent Inbox",
-        background: srgb(0x16, 0x18, 0x1d),
-        // Bright enough to stand apart from an agent's secondary grey.
-        //
-        // Claude Code and Codex mark their hints, token counts and status
-        // lines with `#999999`. Against the old `#d6d3cc` that is a contrast
-        // ratio of 1.91 -- below the 3:1 floor where a difference reads at a
-        // glance, and the dimmest foreground of any theme here while its
-        // siblings sat between 2.28 and 2.46. This lifts the same warm white
-        // to 2.48 without going to a clinical pure white.
-        foreground: srgb(0xf2, 0xef, 0xe7),
-        cursor: srgb(0xe8, 0xb3, 0x4b),
-        selection: srgb(0x2c, 0x31, 0x3a),
-        selection_text: srgb(0xf0, 0xed, 0xe6),
-        divider: srgb(0x27, 0x2b, 0x33),
-        scrollbar: srgb(0x6c, 0x72, 0x80),
+        name: "Liquid Obsidian",
+        background: srgb(0x0e, 0x0e, 0x0c),
+        foreground: srgb(0xf4, 0xf1, 0xea),
+        cursor: srgb(0xff, 0x9f, 0x40),
+        selection: srgb(0x2d, 0x28, 0x22),
+        selection_text: srgb(0xf6, 0xf3, 0xec),
+        divider: srgb(0x28, 0x2a, 0x30),
+        scrollbar: srgb(0x6e, 0x72, 0x7c),
         ansi: [
-            srgb(0x23, 0x25, 0x2a),
-            srgb(0xd1, 0x6a, 0x5a),
-            srgb(0x7d, 0xb3, 0x7f),
-            srgb(0xe8, 0xb3, 0x4b),
-            srgb(0x7a, 0xa2, 0xd6),
-            srgb(0xb1, 0x89, 0xc9),
-            srgb(0x6f, 0xb3, 0xa8),
-            srgb(0xd6, 0xd3, 0xcc),
-            srgb(0x3a, 0x3f, 0x49),
-            srgb(0xe0, 0x85, 0x73),
-            srgb(0x9c, 0xcf, 0x9e),
-            srgb(0xf0, 0xc7, 0x78),
-            srgb(0x9d, 0xbd, 0xe4),
-            srgb(0xc9, 0xa8, 0xdd),
-            srgb(0x92, 0xca, 0xbf),
-            srgb(0xf0, 0xed, 0xe6),
+            srgb(0x20, 0x22, 0x28),
+            srgb(0xe0, 0x6c, 0x5c),
+            srgb(0x6e, 0xc9, 0x89),
+            srgb(0xff, 0x9f, 0x40),
+            srgb(0x76, 0xa8, 0xe8),
+            srgb(0xbc, 0x93, 0xd8),
+            srgb(0x68, 0xc3, 0xb6),
+            srgb(0xdc, 0xd8, 0xd0),
+            srgb(0x42, 0x46, 0x50),
+            srgb(0xf0, 0x83, 0x72),
+            srgb(0x88, 0xdc, 0xa0),
+            srgb(0xff, 0xb8, 0x6c),
+            srgb(0x9a, 0xc2, 0xf2),
+            srgb(0xd2, 0xb0, 0xe8),
+            srgb(0x8c, 0xd8, 0xcd),
+            srgb(0xf4, 0xf1, 0xea),
         ],
     },
     Theme {

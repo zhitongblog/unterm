@@ -5,33 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="theme-color" content="#0b0f17" />
+  <meta name="theme-color" content="#0e0e0c" />
   <title>Unterm Pocket Cockpit</title>
   <style>
     :root {
-      --bg: #0b0f17;
-      --card: #131b2a;
-      --card-hover: #1a2438;
-      --border: #23304a;
-      --text: #e6edf7;
-      --muted: #8b9bb4;
-      --accent: #3b82f6;
-      --accent-glow: rgba(59, 130, 246, 0.2);
-      --warn: #f59e0b;
-      --warn-bg: rgba(245, 158, 11, 0.14);
-      --ok: #10b981;
-      --ok-bg: rgba(16, 185, 129, 0.14);
-      --err: #ef4444;
-      --err-bg: rgba(239, 68, 68, 0.14);
+      --bg: #0e0e0c;
+      --card: rgba(25, 26, 30, 0.88);
+      --card-hover: rgba(34, 36, 42, 0.94);
+      --border: rgba(255, 255, 255, 0.09);
+      --text: #f4f1ea;
+      --muted: #9a968e;
+      --accent: #ea580c;
+      --accent-glow: rgba(255, 159, 64, 0.16);
+      --warn: #ff9f40;
+      --warn-bg: rgba(255, 159, 64, 0.14);
+      --ok: #34d399;
+      --ok-bg: rgba(52, 211, 153, 0.14);
+      --err: #f87171;
+      --err-bg: rgba(248, 113, 113, 0.14);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0;
       padding: 0;
-      background: var(--bg);
+      background:
+        radial-gradient(600px 360px at 80% -10%, rgba(234, 88, 12, 0.12), transparent 65%),
+        var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
       height: 100dvh;
       display: flex;
       flex-direction: column;
@@ -39,7 +41,9 @@
     }
     header {
       padding: 10px 14px;
-      background: #0f1522;
+      background: rgba(18, 19, 22, 0.78);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
       border-bottom: 1px solid var(--border);
       display: flex;
       align-items: center;
@@ -64,11 +68,11 @@
     .dot.warn { background: var(--warn); }
     .net-badge {
       font-size: 11px;
-      padding: 3px 8px;
+      padding: 3px 9px;
       border-radius: 999px;
-      background: rgba(59, 130, 246, 0.12);
-      color: #93c5fd;
-      border: 1px solid rgba(59, 130, 246, 0.3);
+      background: rgba(255, 159, 64, 0.12);
+      color: #ffb86c;
+      border: 1px solid rgba(255, 159, 64, 0.28);
       white-space: nowrap;
     }
     main {

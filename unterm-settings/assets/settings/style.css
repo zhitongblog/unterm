@@ -2,22 +2,36 @@
 
 [x-cloak] { display: none !important; }
 
-/* Chrome scrollbar tokens for the web settings surface. Keep these aligned
-   with the Notion palette in index.html. */
+/* Liquid Obsidian × SoloMD Warm Ember Orange tokens for Web Settings. */
 :root {
-  --unterm-scrollbar-thumb: #494841;
+  --unterm-scrollbar-thumb: rgba(255, 255, 255, 0.18);
   --unterm-scrollbar-track: transparent;
-  --cockpit-cyan: #69e3d2;
-  --cockpit-blue: #79b8ff;
-  --cockpit-violet: #a78bfa;
-  --cockpit-amber: #f6c76d;
+  --cockpit-cyan: #ff9f40;
+  --cockpit-blue: #fb923c;
+  --cockpit-violet: #ea580c;
+  --cockpit-amber: #ff9f40;
 }
 
 body {
   background:
-    radial-gradient(900px 500px at 75% -10%, rgba(84, 174, 255, .09), transparent 65%),
-    radial-gradient(700px 480px at 25% 110%, rgba(73, 209, 184, .07), transparent 70%),
-    #171817;
+    radial-gradient(920px 520px at 78% -12%, rgba(234, 88, 12, .11), transparent 64%),
+    radial-gradient(760px 500px at 18% 108%, rgba(255, 159, 64, .07), transparent 68%),
+    #0e0e0c;
+}
+
+header {
+  background: rgba(18, 19, 22, 0.72) !important;
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+main > section {
+  background: rgba(14, 14, 12, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 28px;
 }
 
 .cockpit-page { animation: cockpit-enter .22s ease-out both; }
@@ -29,25 +43,16 @@ body {
   justify-content: space-between;
   overflow: hidden;
   padding: 1.5rem;
-  border: 1px solid rgba(105, 227, 210, .16);
+  border: 1px solid rgba(255, 159, 64, .20);
   border-radius: 1rem;
   background:
-    linear-gradient(115deg, rgba(105, 227, 210, .08), transparent 42%),
-    linear-gradient(180deg, rgba(255,255,255,.035), rgba(255,255,255,.012));
-  box-shadow: 0 24px 70px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.04);
+    linear-gradient(115deg, rgba(234, 88, 12, .10), transparent 46%),
+    linear-gradient(180deg, rgba(255,255,255,.04), rgba(255,255,255,.012));
+  box-shadow: 0 20px 60px rgba(0,0,0,.32), inset 0 1px rgba(255,255,255,.08);
 }
 
 .cockpit-hero::after {
-  content: "";
-  position: absolute;
-  width: 240px;
-  height: 240px;
-  right: -90px;
-  top: -130px;
-  border: 1px solid rgba(121,184,255,.12);
-  border-radius: 50%;
-  box-shadow: 0 0 80px rgba(121,184,255,.08);
-  pointer-events: none;
+  display: none;
 }
 
 .cockpit-eyebrow {
