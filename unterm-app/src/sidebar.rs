@@ -1759,7 +1759,7 @@ mod tests {
     fn the_strip_folds_to_a_rail() {
         assert!(snaps_to_rail(crate::ui_tokens::LEFT_TAB_BAR_RAIL_WIDTH));
         assert!(!snaps_to_rail(crate::ui_tokens::LEFT_TAB_BAR_MIN_WIDTH));
-        assert!(rail_by_default(800.0));
+        assert!(rail_by_default(700.0));
         assert!(!rail_by_default(1280.0));
         assert!(rail_width(1.0) < width(true, None, 1, 1600.0, 1.0));
     }

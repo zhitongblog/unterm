@@ -169,7 +169,40 @@ function untermSettings() {
     dict: {},
     availableLocales: [{ code: 'en-US', name: 'English' }],
 
-    active: 'general',
+    active: 'appearance',
+    get navGroups() {
+      const zh = String(this.lang || '').toLowerCase().startsWith('zh');
+      const items = this.nav;
+      const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+      const pick = (ids) => ids.map((id) => byId[id]).filter(Boolean);
+      return [
+        {
+          id: 'terminal',
+          title: zh ? '外观与终端' : 'Appearance & Terminal',
+          items: pick(['appearance', 'shells', 'scrollback']),
+        },
+        {
+          id: 'ai',
+          title: zh ? 'AI 与 MCP' : 'AI & MCP',
+          items: pick(['mcp', 'agents', 'review']),
+        },
+        {
+          id: 'network',
+          title: zh ? '网络与代理' : 'Network & Proxy',
+          items: pick(['proxy']),
+        },
+        {
+          id: 'mobile',
+          title: zh ? '手机远程' : 'Pocket Mobile',
+          items: pick(['remote']),
+        },
+        {
+          id: 'advanced',
+          title: zh ? '高级与诊断' : 'Advanced & Diagnostics',
+          items: pick(['general', 'profiles', 'providers', 'compat', 'recording', 'project', 'reference', 'about']),
+        },
+      ];
+    },
     get nav() {
       const zh = String(this.lang || '').toLowerCase().startsWith('zh');
       const remoteLabel = this.t('web.nav.remote') === 'web.nav.remote'

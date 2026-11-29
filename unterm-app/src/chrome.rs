@@ -56,19 +56,19 @@ pub fn chrome(background: [f32; 4], foreground: [f32; 4]) -> Chrome {
     let is_light = is_light_surface(background);
     let is_warm = foreground[0] > foreground[2] + 0.008;
 
-    // Liquid Obsidian smoked-glass lift: the outer chrome shell sits clearly
-    // lighter than the inset dark obsidian canvas (`#0e0e0c`) while keeping
-    // selected rows and SoloMD warm-orange focus rail strictly above WCAG AA.
-    let surface = mix(background, foreground, if is_light { 0.036 } else { 0.050 });
+    // Liquid Obsidian smoked-glass lift: in linear light, 0.022 lifts `#0e0e0c`
+    // to a deep, velvety smoked obsidian (`~#262523`) instead of muddy grey,
+    // framing the `#0e0e0c` inset floating canvas with crisp luxury contrast.
+    let surface = mix(background, foreground, if is_light { 0.036 } else { 0.022 });
     let hover_bg = if is_light {
         mix(background, foreground, 0.068)
     } else {
-        mix(surface, foreground, 0.038)
+        mix(surface, foreground, 0.026)
     };
     let selected_bg = if is_light {
         mix(background, foreground, 0.098)
     } else {
-        mix(surface, foreground, 0.068)
+        mix(surface, foreground, 0.052)
     };
 
     // Theme-harmonized focus accent: warm themes (Liquid Obsidian, Notion Dark,

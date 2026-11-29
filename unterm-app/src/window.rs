@@ -311,7 +311,123 @@ fn attach_backdrop(live: &mut Live, shared: &SharedGpu, format: wgpu::TextureFor
     log::info!("mica: the frame shows Mica Alt");
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn attach_backdrop(live: &mut Live, shared: &SharedGpu, format: wgpu::TextureFormat) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let capabilities = live.surface.get_capabilities(&shared.adapter);
+    let alpha_mode = if capabilities
+        .alpha_modes
+        .contains(&wgpu::CompositeAlphaMode::PostMultiplied)
+    {
+        wgpu::CompositeAlphaMode::PostMultiplied
+    } else if capabilities
+        .alpha_modes
+        .contains(&wgpu::CompositeAlphaMode::PreMultiplied)
+    {
+        wgpu::CompositeAlphaMode::PreMultiplied
+    } else {
+        log::info!("vibrancy: Metal surface has no transparent alpha mode; keeping opaque frame");
+        return;
+    };
+
+    let Ok(handle) = live.window.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(appkit) = handle.as_raw() else {
+        return;
+    };
+    let ns_view = appkit.ns_view.as_ptr() as *mut AnyObject;
+    if ns_view.is_null() {
+        return;
+    }
+
+    // Reconfigure the wgpu surface with alpha before attaching the AppKit
+    // behind-window blur view so the first frame composites cleanly.
+    shared.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    live.surface.configure(
+        &shared.device,
+        &wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: live.width,
+            height: live.height,
+            present_mode: preferred_present_mode(&capabilities),
+            alpha_mode,
+            view_formats: vec![],
+            desired_maximum_frame_latency: 1,
+        },
+    );
+    if let Some(error) = pollster::block_on(shared.device.pop_error_scope()) {
+        log::info!("vibrancy: surface reconfigure failed ({error}); keeping opaque frame");
+        return;
+    }
+
+    unsafe {
+        let ns_window: *mut AnyObject = msg_send![ns_view, window];
+        if ns_window.is_null() {
+            return;
+        }
+        let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+        let _: () = msg_send![ns_window, setOpaque: false];
+        let _: () = msg_send![ns_window, setBackgroundColor: clear];
+
+        // Force dark vibrant appearance so NSVisualEffectView renders rich
+        // smoked-obsidian glass regardless of macOS system light/dark mode.
+        let name_bytes = b"NSAppearanceNameVibrantDark\0";
+        let ns_name: *mut AnyObject = msg_send![
+            class!(NSString),
+            stringWithUTF8String: name_bytes.as_ptr() as *const std::ffi::c_char
+        ];
+        if !ns_name.is_null() {
+            let appearance: *mut AnyObject =
+                msg_send![class!(NSAppearance), appearanceNamed: ns_name];
+            if !appearance.is_null() {
+                let _: () = msg_send![ns_window, setAppearance: appearance];
+            }
+        }
+
+        // Ensure the CAMetalLayer hosted by winit's view is non-opaque so
+        // alpha pixels reveal the NSVisualEffectView behind it.
+        let layer: *mut AnyObject = msg_send![ns_view, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setOpaque: false];
+        }
+
+        let superview: *mut AnyObject = msg_send![ns_view, superview];
+        if !superview.is_null() {
+            let bounds: objc2_foundation::NSRect = msg_send![superview, bounds];
+            let effect_alloc: *mut AnyObject = msg_send![class!(NSVisualEffectView), alloc];
+            let effect: *mut AnyObject = msg_send![effect_alloc, initWithFrame: bounds];
+            if !effect.is_null() {
+                // NSViewWidthSizable (2) | NSViewHeightSizable (16) = 18
+                let _: () = msg_send![effect, setAutoresizingMask: 18usize];
+                // NSVisualEffectMaterialHUDWindow (13): deep smoked obsidian glass
+                let _: () = msg_send![effect, setMaterial: 13isize];
+                // NSVisualEffectBlendingModeBehindWindow (0)
+                let _: () = msg_send![effect, setBlendingMode: 0isize];
+                // NSVisualEffectStateActive (1): stay luminous even when unfocused
+                let _: () = msg_send![effect, setState: 1isize];
+                // NSWindowBelow (-1): place directly behind winit's Metal view
+                let _: () = msg_send![
+                    superview,
+                    addSubview: effect,
+                    positioned: -1isize,
+                    relativeTo: ns_view
+                ];
+                let _: () = msg_send![effect, release];
+            }
+        }
+    }
+
+    live.alpha_mode = alpha_mode;
+    live.mica = true;
+    log::info!("vibrancy: macOS Liquid Obsidian behind-window smoked glass enabled");
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn attach_backdrop(_live: &mut Live, _shared: &SharedGpu, _format: wgpu::TextureFormat) {}
 
 /// Bring one backend all the way up, or say why it cannot come up.
@@ -1645,17 +1761,20 @@ impl App {
                 .find_map(|key| config.str_of(key).ok().flatten())
                 .map(|value| !value.eq_ignore_ascii_case("neverprompt"))
                 .unwrap_or(true),
-            // Asked for, not assumed: the composition path has only been run
-            // where Windows offers no Mica, so it stays opt-in until it has
-            // been seen on a Windows 11 desktop.
-            backdrop: matches!(
-                config
-                    .str_of("window.backdrop")
-                    .ok()
-                    .flatten()
-                    .map(|value| value.to_ascii_lowercase()),
-                Some(ref value) if value == "mica" || value == "on" || value == "true"
-            ),
+            // On macOS, Liquid Obsidian smoked-glass vibrancy (`NSVisualEffectView`)
+            // is enabled by default unless explicitly opted out via
+            // `window.backdrop = "off"`. On Windows it remains opt-in (`mica`).
+            backdrop: match config
+                .str_of("window.backdrop")
+                .ok()
+                .flatten()
+                .map(|value| value.to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("mica" | "on" | "true" | "glass" | "vibrancy") => true,
+                Some("off" | "false" | "none") => false,
+                _ => cfg!(target_os = "macos"),
+            },
             system_decorations: config
                 .bool_of("window.decorations")
                 .ok()
@@ -1767,6 +1886,7 @@ impl App {
         if !self.system_decorations {
             use winit::platform::macos::WindowAttributesExtMacOS as _;
             attributes = attributes
+                .with_transparent(true)
                 .with_decorations(true)
                 .with_titlebar_transparent(true)
                 .with_fullsize_content_view(true)
@@ -2132,32 +2252,72 @@ impl App {
                     top: shell_top,
                     width: shell_w,
                     height: shell_h,
-                    color: chrome.surface,
+                    color: self.frame_surface(chrome.surface),
                 });
                 let margin = (7.0 * pt).round();
-                let canvas_left = shell_left + margin;
-                let canvas_top = shell_top + (margin * 0.5).round();
-                let canvas_w = (shell_w - margin * 2.0).max(1.0);
-                let canvas_h = (shell_h - margin * 1.5).max(1.0);
-                let canvas_r = (11.0 * pt).round();
-                // 1px specular glass rim around the inset obsidian canvas
-                quads.backgrounds.extend(unterm_render::rounded::panel(
-                    canvas_left - 1.0,
-                    canvas_top - 1.0,
-                    canvas_w + 2.0,
-                    canvas_h + 2.0,
-                    canvas_r + 1.0,
-                    chrome.selected_outline,
-                ));
-                // Deep obsidian floating canvas interior
-                quads.backgrounds.extend(unterm_render::rounded::panel(
-                    canvas_left,
-                    canvas_top,
-                    canvas_w,
-                    canvas_h,
-                    canvas_r,
-                    self.window.colors.background,
-                ));
+                if placements.len() > 1 {
+                    // Multi-Pane Liquid Obsidian Split Mode: each split pane
+                    // lives inside its own independent rounded obsidian glass
+                    // card framed by the smoked-glass shell.
+                    let pad_x = (6.0 * pt).round();
+                    let pad_y = (5.0 * pt).round();
+                    let pane_r = (10.0 * pt).round();
+                    for placement in &placements {
+                        let px = (placement.origin.0 - pad_x).max(shell_left + margin * 0.5);
+                        let py = (placement.origin.1 - pad_y).max(shell_top + margin * 0.5);
+                        let pw = (placement.cols as f32 * metrics.width + pad_x * 2.0)
+                            .min((shell_right - margin * 0.5 - px).max(1.0));
+                        let ph = (placement.rows as f32 * metrics.height + pad_y * 2.0)
+                            .min((shell_bottom - margin * 0.5 - py).max(1.0));
+                        let rim = if placement.session_id == session_id {
+                            let mut c = chrome.focus_rail;
+                            c[3] = if chrome.is_light { 0.52 } else { 0.48 };
+                            c
+                        } else {
+                            chrome.selected_outline
+                        };
+                        quads.backgrounds.extend(unterm_render::rounded::panel(
+                            px - 1.0,
+                            py - 1.0,
+                            pw + 2.0,
+                            ph + 2.0,
+                            pane_r + 1.0,
+                            rim,
+                        ));
+                        quads.backgrounds.extend(unterm_render::rounded::panel(
+                            px,
+                            py,
+                            pw,
+                            ph,
+                            pane_r,
+                            self.window.colors.background,
+                        ));
+                    }
+                } else {
+                    let canvas_left = shell_left + margin;
+                    let canvas_top = shell_top + (margin * 0.5).round();
+                    let canvas_w = (shell_w - margin * 2.0).max(1.0);
+                    let canvas_h = (shell_h - margin * 1.5).max(1.0);
+                    let canvas_r = (11.0 * pt).round();
+                    // 1px specular glass rim around the inset obsidian canvas
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        canvas_left - 1.0,
+                        canvas_top - 1.0,
+                        canvas_w + 2.0,
+                        canvas_h + 2.0,
+                        canvas_r + 1.0,
+                        chrome.selected_outline,
+                    ));
+                    // Deep obsidian floating canvas interior
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        canvas_left,
+                        canvas_top,
+                        canvas_w,
+                        canvas_h,
+                        canvas_r,
+                        self.window.colors.background,
+                    ));
+                }
             }
         }
         let cursor = self.cursor_style;
@@ -2290,7 +2450,9 @@ impl App {
             }
         }
         self.append_selection(&mut quads);
-        quads.backgrounds.extend(dividers);
+        if placements.len() <= 1 {
+            quads.backgrounds.extend(dividers);
+        }
         self.append_scrollbar(&mut quads);
         self.append_bell_flash(&mut quads);
         self.append_hovered_link(&mut quads);
@@ -2383,10 +2545,13 @@ impl App {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
-        // Behind Mica the frame is cleared to nothing and the terminal gets
-        // its background as a quad of its own: the one surface that stays
-        // opaque, because text reads best on a solid ground.
+        // Behind Mica / macOS vibrancy the frame is cleared to transparent so
+        // the live OS blur shows through the outer smoked-glass shell. On
+        // Windows we keep a solid terminal backing quad; on macOS the inset
+        // rounded Liquid Obsidian terminal card draws its own opaque surface,
+        // leaving the 7pt smoked-glass margin visible around all four edges.
         let clear = if live.mica {
+            #[cfg(windows)]
             quads.backgrounds.insert(
                 0,
                 unterm_render::quads::Quad {
@@ -2397,6 +2562,8 @@ impl App {
                     color: self.window.colors.background,
                 },
             );
+            #[cfg(not(windows))]
+            let _ = mica_terminal;
             [0.0, 0.0, 0.0, 0.0]
         } else {
             self.window.colors.background
@@ -3127,12 +3294,28 @@ impl App {
         }
     }
 
-    /// The left dock's own surface: see-through behind
-    /// Mica, so the backdrop is what shows there, and the chrome's tone
-    /// otherwise.
+    /// The outer Liquid Obsidian smoked-glass shell surface:
+    /// - Windows Mica Alt: fully transparent so DWM Mica shows through.
+    /// - macOS NSVisualEffectView: translucent warm smoked-obsidian tint
+    ///   (54% alpha) composited over the live behind-window blur.
+    /// - Fallback / Linux: opaque chrome surface.
     fn frame_surface(&self, surface: [f32; 4]) -> [f32; 4] {
         if self.window.state.as_ref().is_some_and(|live| live.mica) {
-            [surface[0], surface[1], surface[2], 0.0]
+            #[cfg(target_os = "macos")]
+            {
+                // Deep smoked-obsidian glass tint over NSVisualEffectView:
+                // lets desktop wallpaper & windows blur through while staying
+                // richly dark even above bright/white windows behind it.
+                if crate::chrome::is_light_surface(self.window.colors.background) {
+                    [surface[0], surface[1], surface[2], 0.72]
+                } else {
+                    [0.055, 0.053, 0.050, 0.74]
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                [surface[0], surface[1], surface[2], 0.0]
+            }
         } else {
             surface
         }
@@ -3606,21 +3789,17 @@ impl App {
         };
         let scroll = self.window.tree.as_ref().map(|tree| tree.scroll).unwrap_or(0);
 
+        // Seamless Liquid Obsidian smoked-glass shell: fill from top_bar_height
+        // all the way to window_height with zero top/bottom corner gaps and no
+        // harsh vertical seam against the inset floating obsidian canvas.
+        let full_top = self.top_bar_height();
+        let full_height = (self.window_height() - full_top).max(height);
         quads.backgrounds.push(unterm_render::quads::Quad {
             left,
-            top,
+            top: full_top,
             width,
-            height,
+            height: full_height,
             color: self.frame_surface(chrome.surface),
-        });
-        // The seam, so the strip and the terminal read as two surfaces of one
-        // window rather than one surface that changed colour.
-        quads.backgrounds.push(unterm_render::quads::Quad {
-            left: left + width - 1.0,
-            top,
-            width: 1.0,
-            height,
-            color: chrome.outer_edge,
         });
 
         // The row the pointer is on lifts like the tab strip's do. In rows
@@ -4480,10 +4659,20 @@ impl App {
     /// height stopped being right when rows took the height of what they
     /// hold -- a strip half empty still said it overflowed, drew a
     /// scrollbar, and scrolled its first project out of sight.
+    /// Height of the Liquid Obsidian brand header (`[Logo] UNTERM`) at the
+    /// top of the expanded left sidebar. Zero when folded to the icon rail.
+    fn sidebar_brand_height(&self) -> f32 {
+        if self.sidebar_on_rail() {
+            return 0.0;
+        }
+        let pt = crate::chrome_font::point(self.window.scale);
+        (26.0 * pt).round()
+    }
+
     fn sidebar_visible_rows(&self) -> Option<usize> {
         let (_left, top, _width, height, _row_height) = self.sidebar_dock()?;
         let pt = crate::chrome_font::point(self.window.scale);
-        let first = top + crate::ui_tokens::CHROME_SECTION_GAP * pt;
+        let first = top + self.sidebar_brand_height() + crate::ui_tokens::CHROME_SECTION_GAP * pt;
         let footer_top = top + height - self.sidebar_footer_height();
         let extents: Vec<f32> = self
             .sidebar_rows()
@@ -4500,7 +4689,7 @@ impl App {
             return None;
         }
         let pt = crate::chrome_font::point(self.window.scale);
-        let first = top + crate::ui_tokens::CHROME_SECTION_GAP * pt;
+        let first = top + self.sidebar_brand_height() + crate::ui_tokens::CHROME_SECTION_GAP * pt;
         if y < first {
             return None;
         }
@@ -4567,18 +4756,15 @@ impl App {
         row_height: f32,
         pt: f32,
     ) -> (f32, f32, f32) {
-        use unterm_services::i18n::t;
         let square = crate::sidebar::footer_mark_width(row_height);
-        let settings_text = format!("\u{EB51}  {}", t("sidebar.settings"));
-        let settings_width = (self.chrome_width(&settings_text) + 16.0 * pt)
-            .round()
-            .max(square)
-            .min((footer_width * 0.42).max(square));
+        // Settings is a crisp square icon button (`⚙`) so it never truncates
+        // to `⚙ ...` and leaves full room for `+ 新建会话` / `+ New`.
+        let settings_width = square;
         let settings_left = (footer_left + footer_width - settings_width)
             .max(footer_left + square * 2.0);
         let gap = (6.0 * pt).round();
         let split_right = (settings_left - gap).max(footer_left + square);
-        let picker_left = (split_right - square).max(footer_left);
+        let picker_left = (split_right - (square * 0.88).round()).max(footer_left);
         (picker_left, split_right, settings_left)
     }
 
@@ -4703,21 +4889,17 @@ impl App {
         let chrome = self.chrome();
         let foreground = self.chrome_foreground();
 
+        // Seamless Liquid Obsidian smoked-glass shell: fill from top_bar_height
+        // all the way to window_height with zero top/bottom corner gaps and no
+        // harsh vertical seam against the inset floating obsidian canvas.
+        let full_top = self.top_bar_height();
+        let full_height = (self.window_height() - full_top).max(height);
         quads.backgrounds.push(unterm_render::quads::Quad {
-            left,
-            top,
-            width,
-            height,
+            left: 0.0,
+            top: full_top,
+            width: left + width,
+            height: full_height,
             color: self.frame_surface(chrome.surface),
-        });
-        // The seam, so the strip and the terminal read as two surfaces of one
-        // window rather than one surface that changed colour.
-        quads.backgrounds.push(unterm_render::quads::Quad {
-            left: left + width - 1.0,
-            top,
-            width: 1.0,
-            height,
-            color: chrome.outer_edge,
         });
 
         // The bottom row is reserved for the actions, so the list never
@@ -4725,8 +4907,55 @@ impl App {
         let footer_height = self.sidebar_footer_height();
         let footer_reserve = top + height - footer_height;
         let rows = self.sidebar_rows();
-        let first_row = top + crate::ui_tokens::CHROME_SECTION_GAP * pt;
+        let brand_h = self.sidebar_brand_height();
+        let first_row = top + brand_h + crate::ui_tokens::CHROME_SECTION_GAP * pt;
         let visible = self.sidebar_visible_rows().unwrap_or(1);
+
+        // Liquid Obsidian Brand Header (`[Twin Glass Panes] UNTERM`) pinned at
+        // the top of the expanded sidebar directly under the traffic lights.
+        if brand_h > 0.0 {
+            let mark_h = (15.0 * pt).round().max(12.0);
+            let mark_w = (mark_h * crate::brand::ASPECT).round().max(12.0);
+            let brand_left = left + inset + 6.0 * pt;
+            let brand_top = top + ((brand_h - mark_h) / 2.0 + 2.0 * pt).round();
+            let key_for = |part: u32| unterm_render::atlas::GlyphKey {
+                stack: crate::chrome_font::STACK,
+                face: usize::MAX,
+                glyph_index: u32::MAX - part,
+                pixel_size: mark_h as u32,
+            };
+            if self.window.atlas.get(key_for(0)).is_none() {
+                let mark = crate::brand::rasterize(mark_w as usize, mark_h as usize);
+                self.window.atlas.insert(key_for(0), &mark.chevron);
+                self.window.atlas.insert(key_for(1), &mark.dot);
+            }
+            let mut pane_tint = foreground;
+            pane_tint[3] *= 0.88;
+            for (part, tint) in [(0, pane_tint), (1, chrome.focus_rail)] {
+                if let Some(slot) = self.window.atlas.get(key_for(part)) {
+                    quads.glyphs.push(unterm_render::quads::glyph_quad(
+                        slot,
+                        brand_left,
+                        brand_top + mark_h,
+                        tint,
+                        &self.window.atlas,
+                    ));
+                }
+            }
+            let mut wm_color = foreground;
+            wm_color[3] *= 0.82;
+            let wm_top = top
+                + ((brand_h - self.window.chrome_font.metrics().height) / 2.0
+                    + 2.0 * pt
+                    + crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt)
+                    .max(0.0);
+            self.append_chrome(
+                "UNTERM",
+                wm_color,
+                (brand_left + mark_w + 7.0 * pt, wm_top),
+                quads,
+            );
+        }
 
         // Follow the selection when it moves. A strip longer than the window
         // that stays put while tabs are switched shows a list with nothing
@@ -4907,13 +5136,15 @@ impl App {
                         && self.window.pointer.1 < tile_top + tile_height;
                     if *active || hovered {
                         if *active {
+                            let mut active_rim = chrome.focus_rail;
+                            active_rim[3] = if chrome.is_light { 0.42 } else { 0.38 };
                             quads.backgrounds.extend(unterm_render::rounded::panel(
                                 row_left - 1.0,
                                 tile_top - 1.0,
                                 row_width + 2.0,
                                 tile_height + 2.0,
                                 radius + 1.0,
-                                chrome.selected_outline,
+                                active_rim,
                             ));
                         }
                         quads.backgrounds.extend(unterm_render::rounded::panel(
@@ -5071,30 +5302,34 @@ impl App {
             .max(0.0);
         let footer_left = left + inset;
         let footer_width = (width - inset * 2.0).max(0.0);
-        quads.backgrounds.push(unterm_render::quads::Quad {
-            left: footer_left,
-            top: footer_top,
-            width: footer_width,
-            height: 1.0,
-            color: chrome.inner_highlight,
-        });
         let hovered = self.sidebar_footer_action_at(self.window.pointer.0, self.window.pointer.1);
         let square = crate::sidebar::footer_mark_width(pill_h);
         let (picker_left, picker_right, settings_left) =
             self.sidebar_footer_zones(footer_left, footer_width, pill_h, pt);
         let main_width = (picker_left - footer_left).max(1.0);
         let split_width = (picker_right - footer_left).max(1.0);
+        let picker_width = (picker_right - picker_left).max(1.0);
         let settings_width = (footer_left + footer_width - settings_left).max(square);
         let ink = |on: bool| if on { foreground } else { chrome.dim_text };
+        let ghost_fill = if chrome.is_light {
+            [0.0, 0.0, 0.0, 0.045]
+        } else {
+            [1.0, 1.0, 1.0, 0.045]
+        };
+        let ghost_rim = if chrome.is_light {
+            [0.0, 0.0, 0.0, 0.09]
+        } else {
+            [1.0, 1.0, 1.0, 0.09]
+        };
 
-        // Left capsule: [+ 新建会话 | ▾]
+        // Left ghost capsule: [+ 新建会话 | ▾]
         quads.backgrounds.extend(unterm_render::rounded::panel(
             footer_left - 1.0,
             pill_top - 1.0,
             split_width + 2.0,
             pill_h + 2.0,
             radius + 1.0,
-            chrome.selected_outline,
+            ghost_rim,
         ));
         quads.backgrounds.extend(unterm_render::rounded::panel(
             footer_left,
@@ -5102,7 +5337,7 @@ impl App {
             split_width,
             pill_h,
             radius,
-            chrome.group_bg,
+            ghost_fill,
         ));
         if hovered == Some(0) {
             quads.backgrounds.extend(unterm_render::rounded::panel(
@@ -5118,7 +5353,7 @@ impl App {
             quads.backgrounds.extend(unterm_render::rounded::panel(
                 picker_left,
                 pill_top,
-                square,
+                picker_width,
                 pill_h,
                 radius,
                 chrome.hover_bg,
@@ -5127,20 +5362,20 @@ impl App {
         // Subtle 1px divider between "+ 新建会话" and "▾"
         quads.backgrounds.push(unterm_render::quads::Quad {
             left: picker_left,
-            top: pill_top + 4.0 * pt,
+            top: pill_top + 5.0 * pt,
             width: 1.0,
-            height: (pill_h - 8.0 * pt).max(1.0),
-            color: chrome.selected_outline,
+            height: (pill_h - 10.0 * pt).max(1.0),
+            color: ghost_rim,
         });
 
-        // Right capsule: [⚙ 设置]
+        // Right square icon button: [⚙] (never truncates!)
         quads.backgrounds.extend(unterm_render::rounded::panel(
             settings_left - 1.0,
             pill_top - 1.0,
             settings_width + 2.0,
             pill_h + 2.0,
             radius + 1.0,
-            chrome.selected_outline,
+            ghost_rim,
         ));
         quads.backgrounds.extend(unterm_render::rounded::panel(
             settings_left,
@@ -5151,21 +5386,25 @@ impl App {
             if hovered == Some(2) {
                 chrome.hover_bg
             } else {
-                chrome.group_bg
+                ghost_fill
             },
         ));
 
         let mut pen = footer_left + 8.0 * pt;
         pen = self.append_chrome(
             "+",
-            ink(hovered == Some(0)),
+            if hovered == Some(0) {
+                chrome.focus_rail
+            } else {
+                ink(false)
+            },
             (pen, pill_top + text_offset),
             quads,
         );
         pen += 5.0 * pt;
         let new_label = self.chrome_fit(
             &t("sidebar.new_session"),
-            (picker_left - pen - 5.0 * pt).max(0.0),
+            (picker_left - pen - 4.0 * pt).max(0.0),
         );
         self.append_chrome(
             &new_label,
@@ -5176,25 +5415,23 @@ impl App {
         let wide = self.chrome_width("\u{25BE}");
         let mut picker_ink = ink(hovered == Some(1));
         if hovered != Some(1) {
-            picker_ink[3] *= 0.78;
+            picker_ink[3] *= 0.72;
         }
         self.append_chrome(
             "\u{25BE}",
             picker_ink,
             (
-                picker_left + ((square - wide) / 2.0).max(0.0),
+                picker_left + ((picker_width - wide) / 2.0).max(0.0),
                 pill_top + text_offset + 1.0 * pt,
             ),
             quads,
         );
-        let settings_label = format!("\u{EB51}  {}", t("sidebar.settings"));
-        let settings_fit = self.chrome_fit(&settings_label, (settings_width - 10.0 * pt).max(0.0));
-        let settings_text_w = self.chrome_width(&settings_fit);
+        let gear_w = self.chrome_width("\u{EB51}");
         self.append_chrome(
-            &settings_fit,
+            "\u{EB51}",
             ink(hovered == Some(2)),
             (
-                settings_left + ((settings_width - settings_text_w) / 2.0).max(4.0 * pt),
+                settings_left + ((settings_width - gear_w) / 2.0).max(0.0),
                 pill_top + text_offset,
             ),
             quads,
@@ -5281,16 +5518,25 @@ impl App {
         let chrome = self.chrome();
         let foreground = self.chrome_foreground();
 
-        // Opaque even over Mica. With the frame extended into the client
-        // area, DWM draws its own minimise/maximise/close there, and a
-        // transparent bar showed them through ours -- every button twice.
-        // The backdrop shows in the strip instead.
+        // Opaque on Windows (DWM draws native caption buttons underneath if
+        // transparent). On macOS, use `frame_surface` so the entire top bar
+        // shares the live behind-window smoked-glass vibrancy seamlessly.
+        let top_bg = {
+            #[cfg(target_os = "macos")]
+            {
+                self.frame_surface(chrome.surface)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                chrome.surface
+            }
+        };
         quads.backgrounds.push(unterm_render::quads::Quad {
             left: 0.0,
             top: 0.0,
             width: window_width,
             height,
-            color: chrome.surface,
+            color: top_bg,
         });
 
         let bar = self.top_bar(window_width);
@@ -5316,37 +5562,9 @@ impl App {
             + crate::ui_tokens::TOPBAR_TEXT_NUDGE * pt)
             .max(0.0);
 
-        // Group the trailing action icons + menu chevron inside one quiet
-        // toolbar capsule so they read as a cohesive control cluster rather
-        // than unanchored glyphs beside the Cockpit/Proxy pills.
-        let action_bounds = bar
-            .iter()
-            .filter(|p| matches!(p.item, crate::topbar::Item::Action(_) | crate::topbar::Item::Menu))
-            .fold(None::<(f32, f32)>, |acc, p| match acc {
-                Some((l, r)) => Some((l.min(p.left), r.max(p.left + p.width))),
-                None => Some((p.left, p.left + p.width)),
-            });
-        if let Some((group_left, group_right)) = action_bounds {
-            let inset = (3.0 * pt).round();
-            let group_h = (height - inset * 2.0).max(1.0);
-            let group_w = (group_right - group_left).max(1.0);
-            quads.backgrounds.extend(unterm_render::rounded::panel(
-                group_left - 1.0,
-                inset - 1.0,
-                group_w + 2.0,
-                group_h + 2.0,
-                radius + 1.0,
-                chrome.inner_highlight,
-            ));
-            quads.backgrounds.extend(unterm_render::rounded::panel(
-                group_left,
-                inset,
-                group_w,
-                group_h,
-                radius,
-                chrome.group_bg,
-            ));
-        }
+        // Liquid Obsidian Top Bar: trailing monochrome action icons float
+        // directly on the smoked-glass top bar with soft hover-only pills
+        // (no heavy boxed container capsule).
 
         for piece in &bar {
             let is_hovered = hovered == Some(piece.item);
@@ -5532,30 +5750,27 @@ impl App {
 
             let proxy_on = piece.item == crate::topbar::Item::Proxy
                 && unterm_services::launch_env::unterm_proxy_enabled();
-            if piece.item == crate::topbar::Item::Proxy && !piece.label.is_empty() {
-                let inset = 3.0 * pt;
-                let pill_h = height - inset * 2.0;
+            if piece.item == crate::topbar::Item::Proxy && !piece.label.is_empty() && (proxy_on || is_hovered) {
+                let inset = 4.0 * pt;
+                let pill_h = (height - inset * 2.0).max(1.0);
                 let pill_r = pill_h / 2.0;
-                let outline = if proxy_on {
-                    chrome.status_ok_outline
-                } else {
-                    chrome.selected_outline
-                };
-                quads.backgrounds.extend(unterm_render::rounded::panel(
-                    piece.left - 1.0,
-                    inset - 1.0,
-                    piece.width + 2.0,
-                    pill_h + 2.0,
-                    pill_r + 1.0,
-                    outline,
-                ));
+                if proxy_on {
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        piece.left - 1.0,
+                        inset - 1.0,
+                        piece.width + 2.0,
+                        pill_h + 2.0,
+                        pill_r + 1.0,
+                        chrome.status_ok_outline,
+                    ));
+                }
                 let mut fill = if proxy_on {
                     chrome.status_ok_bg
                 } else {
                     chrome.hover_bg
                 };
-                if is_hovered {
-                    fill[3] = (fill[3] + 0.10).min(1.0);
+                if is_hovered && proxy_on {
+                    fill[3] = (fill[3] + 0.08).min(1.0);
                 }
                 quads.backgrounds.extend(unterm_render::rounded::panel(
                     piece.left,
@@ -5631,6 +5846,18 @@ impl App {
                     ));
                     let dot_x = pill_left + pad_x;
                     let dot_y = inset + ((pill_h - dot_d) / 2.0).round();
+                    // Soft warm-orange ambient halo behind the glowing status dot
+                    let halo_d = dot_d + (4.0 * pt).round();
+                    let mut halo = chrome.focus_rail;
+                    halo[3] = 0.28;
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        dot_x - (halo_d - dot_d) / 2.0,
+                        dot_y - (halo_d - dot_d) / 2.0,
+                        halo_d,
+                        halo_d,
+                        halo_d / 2.0,
+                        halo,
+                    ));
                     quads.backgrounds.extend(unterm_render::rounded::panel(
                         dot_x,
                         dot_y,
@@ -10211,22 +10438,22 @@ impl App {
             .unwrap_or_else(|| locale.to_string());
         let cursor_desc = match (self.cursor_style.shape, self.cursor_style.blinking) {
             (crate::terminal::CursorShape::Block, true) => {
-                if is_zh { "闪烁方块 (Blinking Block)" } else { "Blinking Block" }
+                if is_zh { "闪烁方块" } else { "Blinking Block" }
             }
             (crate::terminal::CursorShape::Block, false) => {
-                if is_zh { "常亮方块 (Steady Block)" } else { "Steady Block" }
+                if is_zh { "常亮方块" } else { "Steady Block" }
             }
             (crate::terminal::CursorShape::Bar, true) => {
-                if is_zh { "闪烁竖线 (Blinking Bar)" } else { "Blinking Bar" }
+                if is_zh { "闪烁竖线" } else { "Blinking Bar" }
             }
             (crate::terminal::CursorShape::Bar, false) => {
-                if is_zh { "常亮竖线 (Steady Bar)" } else { "Steady Bar" }
+                if is_zh { "常亮竖线" } else { "Steady Bar" }
             }
             (crate::terminal::CursorShape::Underline, true) => {
-                if is_zh { "闪烁下划线 (Blinking Underline)" } else { "Blinking Underline" }
+                if is_zh { "闪烁下划线" } else { "Blinking Underline" }
             }
             (crate::terminal::CursorShape::Underline, false) => {
-                if is_zh { "常亮下划线 (Steady Underline)" } else { "Steady Underline" }
+                if is_zh { "常亮下划线" } else { "Steady Underline" }
             }
         };
         let scrollback_lines = Self::current_scrollback_lines();
@@ -10259,9 +10486,9 @@ impl App {
         let mut entries = vec![
             crate::palette::Entry {
                 label: if is_zh {
-                    "网络代理与 Clash 节点设置 (Proxy & Clash)".to_string()
+                    "网络代理与 Clash 节点".to_string()
                 } else {
-                    "Network Proxy & Clash Node Settings".to_string()
+                    "Network Proxy & Clash".to_string()
                 },
                 hint: proxy_hint,
                 command: crate::palette::Command::OpenProxySettings,
@@ -10283,7 +10510,7 @@ impl App {
             },
             crate::palette::Entry {
                 label: if is_zh {
-                    "界面语言 (UI Language)".to_string()
+                    "界面语言".to_string()
                 } else {
                     "UI Language".to_string()
                 },
@@ -10320,7 +10547,7 @@ impl App {
             },
             crate::palette::Entry {
                 label: if is_zh {
-                    "光标形状与闪烁 (Cursor Style)".to_string()
+                    "光标形状与闪烁".to_string()
                 } else {
                     "Cursor Style & Blink".to_string()
                 },
@@ -10329,7 +10556,7 @@ impl App {
             },
             crate::palette::Entry {
                 label: if is_zh {
-                    "历史回滚行数 (Scrollback Limit)".to_string()
+                    "历史回滚行数".to_string()
                 } else {
                     "Scrollback History Limit".to_string()
                 },
@@ -10358,25 +10585,25 @@ impl App {
             },
             crate::palette::Entry {
                 label: if is_zh {
-                    "AI 助手 MCP 接入管理 (逐项开关)".to_string()
+                    "AI 助手 MCP 接入管理".to_string()
                 } else {
-                    "AI Clients MCP Manager (Per-Client)".to_string()
+                    "AI Clients MCP Manager".to_string()
                 },
-                hint: format!("{connected_clients}/{total_clients} connected"),
+                hint: format!("{connected_clients}/{total_clients}"),
                 command: crate::palette::Command::OpenMcpClients,
             },
             crate::palette::Entry {
                 label: if is_zh {
-                    "一键配置全部本机 AI 助手 (Auto-Setup All)".to_string()
+                    "一键配置全部本机 AI 助手".to_string()
                 } else {
-                    "Auto-Configure All AI Agents (MCP)".to_string()
+                    "Auto-Configure All AI Agents".to_string()
                 },
-                hint: "Claude \u{00b7} Codex \u{00b7} Gemini \u{00b7} Agy \u{00b7} Cursor".to_string(),
+                hint: "Claude \u{00b7} Codex \u{00b7} Agy".to_string(),
                 command: crate::palette::Command::SetupAiAgents,
             },
             crate::palette::Entry {
                 label: if is_zh {
-                    "AI 自主权与安全审批级别 (Autonomy)".to_string()
+                    "AI 自主权与安全审批级别".to_string()
                 } else {
                     "AI Autonomy & Safety Guardrail".to_string()
                 },
@@ -10385,11 +10612,11 @@ impl App {
             },
             crate::palette::Entry {
                 label: if is_zh {
-                    "Git 自动检查点与一键回滚 (Checkpoints)".to_string()
+                    "Git 自动检查点与一键回滚".to_string()
                 } else {
-                    "Git Checkpoints & 1-Click Rollback".to_string()
+                    "Git Checkpoints & Rollback".to_string()
                 },
-                hint: "git stash / rollback".to_string(),
+                hint: "git stash".to_string(),
                 command: crate::palette::Command::OpenCheckpoints,
             },
             crate::palette::Entry {
@@ -15442,7 +15669,7 @@ impl App {
         quads: &mut unterm_render::quads::FrameQuads,
     ) {
         let scale = self.window.scale.max(0.5);
-        let radius = (12.0 * scale).round();
+        let radius = (14.0 * scale).round();
         let ease = self
             .window
             .flyout_opened_at
@@ -15455,21 +15682,22 @@ impl App {
         let top = top + lift_y;
         let fade = 0.72 + 0.28 * ease;
         for step in (1..=6).rev() {
-            let spread = step as f32 * 2.0 * scale;
-            let alpha = (0.035 * (7 - step) as f32 / 6.0 + 0.012) * ease;
+            let spread = step as f32 * 2.5 * scale;
+            let alpha = (0.048 * (7 - step) as f32 / 6.0 + 0.015) * ease;
             quads.backgrounds.extend(unterm_render::rounded::panel(
                 left - spread,
-                top - spread + 4.0 * scale,
+                top - spread + 5.0 * scale,
                 width + spread * 2.0,
                 height + spread * 2.0,
                 radius + spread,
                 [0.0, 0.0, 0.0, alpha],
             ));
         }
-        let mut stroke = if crate::chrome::is_light_surface(self.window.colors.background) {
-            [0.0, 0.0, 0.0, 0.10]
+        let is_light = crate::chrome::is_light_surface(self.window.colors.background);
+        let mut stroke = if is_light {
+            [0.0, 0.0, 0.0, 0.12]
         } else {
-            mix(self.window.colors.background, self.window.colors.foreground, 0.18)
+            [1.0, 0.96, 0.92, 0.14]
         };
         stroke[3] *= fade;
         quads.backgrounds.extend(unterm_render::rounded::panel(
@@ -15485,6 +15713,16 @@ impl App {
         quads.backgrounds.extend(unterm_render::rounded::panel(
             left, top, width, height, radius, card_fill,
         ));
+        // Subtle 1px top specular highlight bevel on dark smoked-glass modals
+        if !is_light && width > radius * 2.0 {
+            quads.backgrounds.push(unterm_render::quads::Quad {
+                left: left + radius,
+                top,
+                width: width - radius * 2.0,
+                height: 1.0,
+                color: [1.0, 0.97, 0.92, 0.18 * fade],
+            });
+        }
     }
 
     fn append_palette(&mut self, window_width: f32, quads: &mut unterm_render::quads::FrameQuads) {
@@ -15565,49 +15803,57 @@ impl App {
             })
             .collect();
 
-        if matches!(
+        let chrome = self.chrome();
+        let is_zh = unterm_services::i18n::current_locale().starts_with("zh");
+        let scrim_alpha = if matches!(
             view,
             crate::palette::View::ShellSelector | crate::palette::View::Confirm
         ) {
-            // Match the old selector's dimmed stage: it reads as a modal
-            // choice, not as terminal output that happened to be highlighted.
-            // A close prompt gets it for a stronger reason -- it is the one
-            // question that must not be dismissed by habit.
-            quads.backgrounds.push(unterm_render::quads::Quad {
-                left: self.terminal_left(),
-                top: self.terminal_top(),
-                width: self.terminal_width(),
-                height: self.terminal_height(),
-                color: [0.02, 0.02, 0.02, 0.82],
-            });
-        }
-        // A Fluent flyout: an 8px card lifted off the terminal by a soft
-        // shadow and edged with a one-pixel stroke. There is no blur to draw
-        // a shadow with, so it is built from a few translucent rounded
-        // layers that grow outward and sink a little, which reads the same
-        // at the distance a shadow is seen from.
-        let fill = if view == crate::palette::View::ShellSelector {
-            [0.102, 0.102, 0.102, 1.0]
+            0.64
         } else {
-            mix(self.window.colors.background, self.window.colors.foreground, 0.10)
+            0.38
+        };
+        quads.backgrounds.push(unterm_render::quads::Quad {
+            left: self.terminal_left(),
+            top: self.terminal_top(),
+            width: self.terminal_width(),
+            height: self.terminal_height(),
+            color: [0.01, 0.01, 0.01, scrim_alpha],
+        });
+
+        // Liquid Obsidian smoked-glass modal fill
+        let fill = if chrome.is_light {
+            mix(self.window.colors.background, [1.0, 1.0, 1.0, 1.0], 0.72)
+        } else {
+            [0.095, 0.091, 0.086, 0.97]
         };
         self.append_flyout(left, top, width, height, fill, quads);
 
         let foreground = self.window.colors.foreground;
         if view == crate::palette::View::ShellSelector {
+            let title_text = if is_zh {
+                "\u{2726}  新建会话 · 选择 Shell"
+            } else {
+                "\u{2726}  New Session · Select Shell"
+            };
+            let sub_text = if is_zh {
+                "选择新标签页使用的 Shell 或配置文件"
+            } else {
+                "Choose a shell or profile for the new tab"
+            };
             crate::terminal::append_text(
-                "\u{25C6}  Select Shell / New Tab",
+                title_text,
                 &mut self.window.font,
                 &mut self.window.atlas,
-                [0.38, 0.69, 0.94, 1.0],
+                chrome.focus_rail,
                 (left + metrics.width, top),
                 quads,
             );
             crate::terminal::append_text(
-                "Choose the shell for the new tab",
+                sub_text,
                 &mut self.window.font,
                 &mut self.window.atlas,
-                mix(foreground, self.window.colors.background, 0.35),
+                chrome.dim_text,
                 (left + metrics.width, top + metrics.height),
                 quads,
             );
@@ -15616,7 +15862,7 @@ impl App {
                 top: top + metrics.height * 2.0 + metrics.height * 0.48,
                 width: (width - metrics.width * 2.0).max(0.0),
                 height: 1.0,
-                color: mix(self.window.colors.background, foreground, 0.25),
+                color: chrome.selected_outline,
             });
         } else if view == crate::palette::View::Confirm {
             // The question, then a rule, then the answers. Nothing to
@@ -15716,9 +15962,9 @@ impl App {
             quads.backgrounds.push(unterm_render::quads::Quad {
                 left: left + metrics.width * (query_cols + 1) as f32,
                 top: query_top + 2.0,
-                width: (metrics.width * 0.15).max(1.0),
+                width: (metrics.width * 0.16).max(2.0),
                 height: (metrics.height - 4.0).max(1.0),
-                color: foreground,
+                color: chrome.focus_rail,
             });
             if !palette.query.is_empty() {
                 let clear_hovered = card.clear_button_at(self.window.pointer.0, self.window.pointer.1);
@@ -15744,7 +15990,7 @@ impl App {
             }
         }
 
-        let hint_ink = self.chrome().dim_text;
+        let hint_ink = chrome.dim_text;
         for (index, (text, hint, selected)) in rows.iter().enumerate() {
             let row_top = top + metrics.height * (index + card.leading_rows) as f32;
             if *selected {
@@ -15752,23 +15998,29 @@ impl App {
                 let row_radius = crate::ui_tokens::CORNER_RADIUS * pt;
                 let row_left = left + metrics.width * 0.5;
                 let row_width = (width - metrics.width * 1.4).max(1.0);
+                let mut rim = chrome.focus_rail;
+                rim[3] = 0.36;
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    row_left - 1.0,
+                    row_top - 0.5,
+                    row_width + 2.0,
+                    (metrics.height + 1.0).max(1.0),
+                    row_radius + 1.0,
+                    rim,
+                ));
+                let row_fill = match view {
+                    crate::palette::View::Confirm => {
+                        mix(chrome.selected_bg, chrome.focus_rail, 0.22)
+                    }
+                    _ => mix(chrome.selected_bg, chrome.focus_rail, 0.14),
+                };
                 quads.backgrounds.extend(unterm_render::rounded::panel(
                     row_left,
                     row_top + 0.5,
                     row_width,
                     (metrics.height - 1.0).max(1.0),
                     row_radius,
-                    match view {
-                        crate::palette::View::ShellSelector => [0.176, 0.176, 0.176, 1.0],
-                        // A decision's default answer has to be obvious
-                        // at a glance: this is the one that Enter takes.
-                        crate::palette::View::Confirm => {
-                            mix(self.window.colors.background, self.window.colors.foreground, 0.36)
-                        }
-                        crate::palette::View::Search => {
-                            mix(self.window.colors.background, self.window.colors.foreground, 0.24)
-                        }
-                    },
+                    row_fill,
                 ));
                 self.append_selection_pill(row_left, row_top, metrics.height, quads);
             }
@@ -15795,14 +16047,46 @@ impl App {
                 quads,
             );
             if !hint.is_empty() {
+                let pt = self.chrome_pt();
                 let hint_cols = crate::sidebar::columns(hint) as f32;
-                let hint_left = (left + width - metrics.width * (hint_cols + 1.5))
+                let hint_w = metrics.width * hint_cols;
+                let hint_left = (left + width - hint_w - metrics.width * 1.5)
                     .max(left + metrics.width * (crate::sidebar::columns(text) as f32 + 2.5));
+                // Hardware keycap badge behind right-aligned hints / shortcuts
+                let cap_pad_x = (5.0 * pt).round();
+                let cap_pad_y = (2.0 * pt).round();
+                let cap_r = (4.0 * pt).round();
+                let cap_bg = if chrome.is_light {
+                    [0.0, 0.0, 0.0, 0.06]
+                } else {
+                    [1.0, 1.0, 1.0, 0.06]
+                };
+                let cap_rim = if chrome.is_light {
+                    [0.0, 0.0, 0.0, 0.12]
+                } else {
+                    [1.0, 1.0, 1.0, 0.12]
+                };
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    hint_left - cap_pad_x - 1.0,
+                    row_top + cap_pad_y - 1.0,
+                    hint_w + cap_pad_x * 2.0 + 2.0,
+                    (metrics.height - cap_pad_y * 2.0 + 2.0).max(1.0),
+                    cap_r + 1.0,
+                    cap_rim,
+                ));
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    hint_left - cap_pad_x,
+                    row_top + cap_pad_y,
+                    hint_w + cap_pad_x * 2.0,
+                    (metrics.height - cap_pad_y * 2.0).max(1.0),
+                    cap_r,
+                    cap_bg,
+                ));
                 crate::terminal::append_text(
                     hint,
                     &mut self.window.font,
                     &mut self.window.atlas,
-                    hint_ink,
+                    if *selected { foreground } else { hint_ink },
                     (hint_left, row_top),
                     quads,
                 );
@@ -15848,8 +16132,13 @@ impl App {
 
         if view == crate::palette::View::ShellSelector {
             let footer_top = top + metrics.height * (card.leading_rows + rows.len()) as f32;
+            let footer_hint = if is_zh {
+                "\u{2191}\u{2193} 移动   Enter 打开   1-9 快捷选择   Esc 关闭"
+            } else {
+                "\u{2191}\u{2193} Move   Enter Open   1-9 Quick Select   Esc Close"
+            };
             crate::terminal::append_text(
-                "\u{2191}\u{2193} move   Enter select   1-9 quick select   Esc close",
+                footer_hint,
                 &mut self.window.font,
                 &mut self.window.atlas,
                 mix(foreground, self.window.colors.background, 0.45),
@@ -16765,6 +17054,17 @@ impl App {
         }
         let left = (pane_right - right_inset - pill_w).max(placement.origin.0 + 4.0 * pt);
         let top = placement.origin.1 + 6.0 * pt;
+        // Hover-reveal only: keep the obsidian canvas completely pure and
+        // uncluttered at rest; surface the 1-click clear pill smoothly when
+        // the pointer approaches the top-right corner of the active pane.
+        let (px, py) = self.window.pointer;
+        let near_corner = px >= left - 44.0 * pt
+            && px <= pane_right + 12.0 * pt
+            && py >= placement.origin.1 - 8.0 * pt
+            && py <= top + pill_h + 24.0 * pt;
+        if !near_corner {
+            return None;
+        }
         Some((active, left, top, pill_w, pill_h, label))
     }
 

@@ -1104,6 +1104,11 @@ fn push_cursor(
     let top = origin.1 + row as f32 * metrics.height;
     let cell_span = metrics.width * cells_wide as f32;
 
+    // Liquid Obsidian × SoloMD warm ember orange cursor (`#FF9F40` on dark,
+    // `#C2410C` on light) so the caret pops against the obsidian canvas while
+    // matching the sidebar focus rail and Dynamic Island status dot.
+    let cursor_color = crate::chrome::chrome(colors.background, colors.foreground).focus_rail;
+
     // This is how the previous front end said which pane had the keyboard --
     // rather than dimming the pane itself, which leaves a visible brightness
     // step down the split seam and into the status bar.
@@ -1114,7 +1119,7 @@ fn push_cursor(
             cell_span,
             metrics.height,
             (metrics.height / 14.0).round().max(1.0),
-            colors.foreground,
+            cursor_color,
         ));
         // Nothing is inverted: the character underneath stays as it was.
         return None;
@@ -1126,21 +1131,21 @@ fn push_cursor(
             top,
             width: (metrics.width * 0.15).max(1.0),
             height: metrics.height,
-            color: colors.foreground,
+            color: cursor_color,
         },
         shape if shape.contains("Underline") => Quad {
             left,
             top: top + metrics.height - (metrics.height * 0.12).max(1.0),
             width: cell_span,
             height: (metrics.height * 0.12).max(1.0),
-            color: colors.foreground,
+            color: cursor_color,
         },
         _ => Quad {
             left,
             top,
             width: cell_span,
             height: metrics.height,
-            color: colors.foreground,
+            color: cursor_color,
         },
     };
 
@@ -1906,10 +1911,11 @@ mod tests {
             colors,
         );
 
+        let cursor_color = crate::chrome::chrome(colors.background, colors.foreground).focus_rail;
         let cursor = quads
             .backgrounds
             .iter()
-            .find(|quad| quad.color == colors.foreground)
+            .find(|quad| quad.color == cursor_color)
             .expect("a visible cursor should be drawn");
         assert!((cursor.left - metrics.width * 2.0).abs() < 0.01);
     }
@@ -1949,13 +1955,14 @@ mod tests {
             ]
         };
 
+        let cursor_color = crate::chrome::chrome(colors.background, colors.foreground).focus_rail;
         let mut snap = snapshot_with_cursor("xxx", 0, 0, true, "Block");
         snap.lines[0].cells = wide_line();
         let quads = frame_quads(&snap, &mut font, &mut atlas, colors);
         let cursor = quads
             .backgrounds
             .iter()
-            .find(|quad| quad.color == colors.foreground)
+            .find(|quad| quad.color == cursor_color)
             .expect("a visible cursor should be drawn");
         assert!((cursor.left - 0.0).abs() < 0.01);
         assert!((cursor.width - metrics.width * 2.0).abs() < 0.01);
@@ -1968,7 +1975,7 @@ mod tests {
         let cursor = quads
             .backgrounds
             .iter()
-            .find(|quad| quad.color == colors.foreground)
+            .find(|quad| quad.color == cursor_color)
             .expect("a visible cursor should be drawn");
         assert!((cursor.left - 0.0).abs() < 0.01);
         assert!((cursor.width - metrics.width * 2.0).abs() < 0.01);
@@ -2062,10 +2069,11 @@ mod tests {
             colors,
         );
 
+        let cursor_color = crate::chrome::chrome(colors.background, colors.foreground).focus_rail;
         let cursor = quads
             .backgrounds
             .iter()
-            .find(|quad| quad.color == colors.foreground)
+            .find(|quad| quad.color == cursor_color)
             .expect("a bar cursor should be drawn");
         assert!(cursor.width < metrics.width / 2.0);
         // A bar leaves the character alone, so it keeps the foreground colour.
@@ -2098,10 +2106,11 @@ mod tests {
             colors,
         );
 
+        let cursor_color = crate::chrome::chrome(colors.background, colors.foreground).focus_rail;
         let cursor = quads
             .backgrounds
             .iter()
-            .find(|quad| quad.color == colors.foreground)
+            .find(|quad| quad.color == cursor_color)
             .expect("a bar cursor should be drawn");
         assert_eq!(cursor.left, metrics.width);
     }
@@ -2126,10 +2135,11 @@ mod tests {
             colors,
         );
 
+        let cursor_color = crate::chrome::chrome(colors.background, colors.foreground).focus_rail;
         let cursor = quads
             .backgrounds
             .iter()
-            .find(|quad| quad.color == colors.foreground)
+            .find(|quad| quad.color == cursor_color)
             .expect("an underline cursor should be drawn");
         assert!(cursor.top > metrics.height / 2.0);
         assert!(cursor.top + cursor.height <= metrics.height + 0.01);
@@ -3254,11 +3264,12 @@ mod focus_cursor_tests {
         };
         let unfocused = drawn(false).unwrap();
 
+        let cursor_color = crate::chrome::chrome([0.0, 0.0, 0.0, 1.0], [1.0; 4]).focus_rail;
         let solid = |quads: &FrameQuads| {
             quads
                 .backgrounds
                 .iter()
-                .any(|quad| quad.width > 4.0 && quad.height > 8.0 && quad.color == [1.0; 4])
+                .any(|quad| quad.width > 4.0 && quad.height > 8.0 && quad.color == cursor_color)
         };
         assert!(
             solid(&focused),

@@ -128,8 +128,9 @@ pub const LEFT_TAB_BAR_MIN_WIDTH: f32 = 144.0;
 /// The strip folded to a column of icons: 36pt (48px) compact navigation rail.
 pub const LEFT_TAB_BAR_RAIL_WIDTH: f32 = 36.0;
 /// Windows narrower than this (logical px) start with the strip on its rail
-/// so narrow windows and half-screen tiles never lose terminal columns.
-pub const LEFT_TAB_BAR_RAIL_BELOW: f32 = 960.0;
+/// so genuinely narrow half-screen tiles fold cleanly while standard desktop
+/// windows open with the full breathable smoked-glass sidebar.
+pub const LEFT_TAB_BAR_RAIL_BELOW: f32 = 760.0;
 /// The mark beside the row in front: SoloMD warm orange pill, 3pt by 18pt.
 pub const SELECTION_PILL_WIDTH: f32 = 3.0;
 pub const SELECTION_PILL_HEIGHT: f32 = 18.0;

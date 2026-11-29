@@ -1,39 +1,26 @@
-//! The Unterm mark, rasterized from the icon's own geometry.
-//!
-//! The source of truth is the Logo A geometry the icon assets are
-//! generated from (`assets/windows/terminal.ico` and friends): a
-//! round-capped prompt chevron, and the amber status dot at its upper
-//! right — the terminal that tells you its state. The mark is two
-//! parts because the icon is two colours: the chevron takes the
-//! chrome's foreground, the dot keeps the icon's amber.
+//! The Unterm mark (Logo 9 — Twin Glass Panes × SoloMD Warm Orange),
+//! rasterized cleanly from geometric primitives for Windows/Linux titlebars.
 
 use unterm_engine::next_core::font_raster::RasterizedGlyph;
 
-// The icon's geometry, in its own 96-unit box.
-const CHEVRON: &[(f32, f32)] = &[(30.0, 32.0), (50.0, 48.0), (30.0, 64.0)];
-const CHEVRON_HALF: f32 = 9.0 / 2.0;
-const DOT_CENTER: (f32, f32) = (66.0, 34.0);
-const DOT_RADIUS: f32 = 9.0;
-
-// What the ink actually covers, stroke caps included: the raster box maps to
-// this rectangle so the mark fills what it is given instead of floating in
-// the icon's margins.
-const CONTENT_LEFT: f32 = CHEVRON[0].0 - CHEVRON_HALF;
-const CONTENT_TOP: f32 = DOT_CENTER.1 - DOT_RADIUS;
-const CONTENT_RIGHT: f32 = DOT_CENTER.0 + DOT_RADIUS;
-const CONTENT_BOTTOM: f32 = 64.0 + CHEVRON_HALF;
+// Geometry in a 64x64 box matching `assets/icon/unterm-icon.svg`:
+// two overlapping rounded glass panes (`chevron` channel) + warm orange cursor
+// bar (`dot` channel).
+const CONTENT_LEFT: f32 = 8.0;
+const CONTENT_TOP: f32 = 10.0;
+const CONTENT_RIGHT: f32 = 56.0;
+const CONTENT_BOTTOM: f32 = 54.0;
 const CONTENT_WIDTH: f32 = CONTENT_RIGHT - CONTENT_LEFT;
 const CONTENT_HEIGHT: f32 = CONTENT_BOTTOM - CONTENT_TOP;
 
 /// Width over height of the drawn mark, for a box that keeps its shape.
 pub const ASPECT: f32 = CONTENT_WIDTH / CONTENT_HEIGHT;
 
-/// The icon's amber — the same "needs you" colour the status language
-/// uses everywhere else.
+/// SoloMD Warm Ember Orange — signature accent shared across the product family.
 pub const DOT_COLOR: [f32; 4] = [
-    0xE8 as f32 / 255.0,
-    0xB3 as f32 / 255.0,
-    0x4B as f32 / 255.0,
+    0xFF as f32 / 255.0,
+    0x9F as f32 / 255.0,
+    0x40 as f32 / 255.0,
     1.0,
 ];
 
@@ -43,25 +30,13 @@ pub struct Mark {
     pub dot: RasterizedGlyph,
 }
 
-/// Distance from a point to a segment.
-fn segment_distance(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
-    let (px, py) = (p.0 - a.0, p.1 - a.1);
-    let (bx, by) = (b.0 - a.0, b.1 - a.1);
-    let len_sq = bx * bx + by * by;
-    let t = if len_sq <= f32::EPSILON {
-        0.0
-    } else {
-        ((px * bx + py * by) / len_sq).clamp(0.0, 1.0)
-    };
-    let (dx, dy) = (px - t * bx, py - t * by);
-    (dx * dx + dy * dy).sqrt()
-}
-
-fn polyline_distance(p: (f32, f32), points: &[(f32, f32)]) -> f32 {
-    points
-        .windows(2)
-        .map(|pair| segment_distance(p, pair[0], pair[1]))
-        .fold(f32::MAX, f32::min)
+/// Signed distance to an axis-aligned rounded rectangle (negative inside).
+fn rounded_rect_sdf(p: (f32, f32), cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
+    let qx = (p.0 - cx).abs() - (hw - r);
+    let qy = (p.1 - cy).abs() - (hh - r);
+    let out = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
+    let inside = qx.max(qy).min(0.0);
+    out + inside - r
 }
 
 fn glyph(width: usize, height: usize, coverage: Vec<u8>) -> RasterizedGlyph {
@@ -75,18 +50,13 @@ fn glyph(width: usize, height: usize, coverage: Vec<u8>) -> RasterizedGlyph {
     }
 }
 
-/// Rasterize the mark into its two coverage bitmaps, anti-aliased.
-///
-/// Coverage falls off over one device pixel around each edge, which is what
-/// the font rasterizer would have done with the same shapes. Distance to a
-/// round-capped polyline gives the chevron its round caps for free.
+/// Rasterize Twin Glass Panes into two anti-aliased coverage bitmaps.
 pub fn rasterize(width: usize, height: usize) -> Mark {
     let mut chevron = vec![0u8; width * height];
     let mut dot = vec![0u8; width * height];
 
-    // Pixels per icon unit; the box arrives in the mark's own ASPECT, so one
-    // scale serves both axes.
     let scale = (height as f32 / CONTENT_HEIGHT).max(f32::EPSILON);
+    let stroke_half = 2.0;
     for y in 0..height {
         for x in 0..width {
             let u = CONTENT_LEFT + (x as f32 + 0.5) / scale;
@@ -94,14 +64,24 @@ pub fn rasterize(width: usize, height: usize) -> Mark {
             let p = (u, v);
             let at = y * width + x;
 
-            let chevron_alpha =
-                (CHEVRON_HALF - polyline_distance(p, CHEVRON)) * scale + 0.5;
-            chevron[at] = (chevron_alpha.clamp(0.0, 1.0) * 255.0) as u8;
+            // Back glass pane outline (upper-right)
+            let d_back = rounded_rect_sdf(p, 38.0, 24.5, 14.5, 12.5, 5.0);
+            // Front glass pane outline (lower-left)
+            let d_front = rounded_rect_sdf(p, 26.5, 37.5, 16.0, 13.5, 5.5);
 
-            let from_center =
-                ((u - DOT_CENTER.0).powi(2) + (v - DOT_CENTER.1).powi(2)).sqrt();
-            let dot_alpha = (DOT_RADIUS - from_center) * scale + 0.5;
-            dot[at] = (dot_alpha.clamp(0.0, 1.0) * 255.0) as u8;
+            // Mask out back pane where front pane covers it
+            let back_ring = if d_front < -stroke_half {
+                0.0
+            } else {
+                ((stroke_half - d_back.abs()) * scale + 0.5).clamp(0.0, 1.0) * 0.65
+            };
+            let front_ring = ((stroke_half - d_front.abs()) * scale + 0.5).clamp(0.0, 1.0);
+            chevron[at] = (front_ring.max(back_ring) * 255.0) as u8;
+
+            // SoloMD warm orange cursor bar in lower-left of front pane
+            let d_bar = rounded_rect_sdf(p, 23.0, 42.5, 6.8, 2.2, 2.2);
+            let bar_alpha = (-d_bar * scale + 0.5).clamp(0.0, 1.0);
+            dot[at] = (bar_alpha * 255.0) as u8;
         }
     }
     Mark {
@@ -145,15 +125,15 @@ mod tests {
             }
             (sx / n / part.width as f32, sy / n / part.height as f32)
         };
-        let chevron = centroid(&mark.chevron);
+        let panes = centroid(&mark.chevron);
         assert!(
-            chevron.0 < 0.45,
-            "the chevron is not on the left: {chevron:?}"
+            (0.35..=0.65).contains(&panes.0) && (0.35..=0.65).contains(&panes.1),
+            "the twin glass panes should sit centered: {panes:?}"
         );
-        let dot = centroid(&mark.dot);
+        let bar = centroid(&mark.dot);
         assert!(
-            dot.0 > 0.65 && dot.1 < 0.35,
-            "the dot is not at the upper right: {dot:?}"
+            bar.0 < 0.50 && bar.1 > 0.60,
+            "the warm orange cursor bar should sit in the lower-left of the front pane: {bar:?}"
         );
     }
 
