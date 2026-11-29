@@ -53,12 +53,10 @@ pub const STATUS_BAR_VERTICAL_PADDING: f32 = 2.5;
 /// Visual baseline compensation for one-line chrome text. Terminal cells
 /// include descender space, so geometric centering reads slightly low.
 pub const CHROME_TEXT_BASELINE_NUDGE: f32 = -2.0;
-/// The top bar centres its text on the native traffic lights rather than on
-/// its own geometry: AppKit parks the lights a couple of pixels below the
-/// bar's midline, and text centred geometrically reads high beside them.
-/// Measured against the lights' ink at 1x — lights centre ~15.5 in a 28px
-/// bar; the general chrome nudge put our text at ~11.
-pub const TOPBAR_TEXT_NUDGE: f32 = 2.0;
+/// Optical baseline nudge for top-bar text and icons so Latin titles (`tmp`),
+/// CJK labels (`代理`), monochrome toolbar icons, the Dynamic Island status
+/// dot, and the macOS traffic lights all share one crisp horizontal midline.
+pub const TOPBAR_TEXT_NUDGE: f32 = -0.8;
 /// Motion, in milliseconds: Fluent's fast, normal and slow durations.
 pub const MOTION_FAST_MS: u64 = 83;
 pub const MOTION_NORMAL_MS: u64 = 167;

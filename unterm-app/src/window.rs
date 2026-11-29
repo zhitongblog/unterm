@@ -4349,9 +4349,16 @@ impl App {
         (self.chrome_row_height() * crate::ui_tokens::SIDEBAR_ROW_LINES).round()
     }
 
-    /// The footer's one line of actions, with comfortable vertical margin.
+    /// The footer's height: zero on the expanded Liquid Obsidian sidebar
+    /// (where `+` lives right next to the `UNTERM` brand header and Settings
+    /// lives in the top-right menu / `⌘,`), and one compact square on the
+    /// collapsed icon rail.
     fn sidebar_footer_height(&self) -> f32 {
-        (self.chrome_row_height() + 8.0 * self.chrome_pt()).round()
+        if self.sidebar_on_rail() {
+            (self.chrome_row_height() + 8.0 * self.chrome_pt()).round()
+        } else {
+            0.0
+        }
     }
 
     /// How tall one row of the strip is. Heights follow what a row holds: a
@@ -4703,41 +4710,32 @@ impl App {
             .map(|(index, _, _)| index)
     }
 
-    /// 0 = new session, 1 = the shell picker, 2 = settings — one row,
-    /// three zones. Pure geometry: the footer is pinned to the bottom
-    /// edge, so no session list has to be walked to find it.
+    /// 0 = new session (`+` button next to the `UNTERM` brand header when
+    /// expanded, or pinned to the bottom of the collapsed icon rail).
+    /// Right-clicking the `+` button opens the Shell Selector.
     fn sidebar_footer_action_at(&mut self, x: f32, y: f32) -> Option<usize> {
         let (left, top, width, height, _) = self.sidebar_dock()?;
-        let row_height = self.sidebar_footer_height();
-        let footer_top = top + height - row_height;
-        if x < left || x >= left + width || y < footer_top || y >= top + height {
+        if x < left || x >= left + width || y < top || y >= top + height {
             return None;
         }
-        // The rail's footer is one square: a new session.
+        // The rail's footer is one square at the bottom: a new session.
         if self.sidebar_on_rail() {
-            return Some(0);
+            let row_height = self.sidebar_footer_height();
+            let footer_top = top + height - row_height;
+            return (y >= footer_top && y < top + height).then_some(0);
         }
+        // Expanded sidebar: `+` sits cleanly on the trailing edge of the
+        // `[Logo] UNTERM` brand header row.
         let pt = crate::chrome_font::point(self.window.scale);
         let inset = crate::ui_tokens::CHROME_PANEL_INSET * pt;
-        if x < left + inset || x >= left + width - inset {
-            return None;
-        }
-        let footer_left = left + inset;
-        let footer_width = (width - inset * 2.0).max(0.0);
-        let pad_y = (5.0 * pt).round();
-        let pill_h = (row_height - pad_y * 2.0).max(1.0);
-        let (picker_left, picker_right, settings_left) =
-            self.sidebar_footer_zones(footer_left, footer_width, pill_h, pt);
-        if x >= settings_left {
-            Some(2)
-        } else if x >= picker_right {
-            // The stretch between the split's dropdown and settings is
-            // just floor: a click there chose neither and does nothing.
-            None
-        } else if x >= picker_left {
-            Some(1)
-        } else {
+        let brand_h = self.sidebar_brand_height();
+        let btn_size = (22.0 * pt).round().max(18.0);
+        let btn_left = left + width - inset - btn_size - 2.0 * pt;
+        let btn_top = top + ((brand_h - btn_size) / 2.0 + 2.0 * pt).round();
+        if x >= btn_left && x < btn_left + btn_size && y >= btn_top && y < btn_top + btn_size {
             Some(0)
+        } else {
+            None
         }
     }
 
@@ -4953,6 +4951,39 @@ impl App {
                 "UNTERM",
                 wm_color,
                 (brand_left + mark_w + 7.0 * pt, wm_top),
+                quads,
+            );
+            // Trailing `+` New Session button right beside `UNTERM`
+            // (left-click: new session, right-click: shell selector).
+            let btn_size = (22.0 * pt).round().max(18.0);
+            let btn_left = left + width - inset - btn_size - 2.0 * pt;
+            let btn_top = top + ((brand_h - btn_size) / 2.0 + 2.0 * pt).round();
+            let plus_hovered =
+                self.sidebar_footer_action_at(self.window.pointer.0, self.window.pointer.1)
+                    == Some(0);
+            if plus_hovered {
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    btn_left,
+                    btn_top,
+                    btn_size,
+                    btn_size,
+                    radius,
+                    chrome.hover_bg,
+                ));
+            }
+            let plus_w = self.chrome_width("+");
+            let plus_top = btn_top
+                + ((btn_size - self.window.chrome_font.metrics().height) / 2.0
+                    + crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt)
+                    .max(0.0);
+            self.append_chrome(
+                "+",
+                if plus_hovered {
+                    chrome.focus_rail
+                } else {
+                    chrome.dim_text
+                },
+                (btn_left + ((btn_size - plus_w) / 2.0).max(0.0), plus_top),
                 quads,
             );
         }
@@ -5282,160 +5313,13 @@ impl App {
             }
         }
 
-        // Two full-width actions pinned to the bottom: new session
-        // (with the shell picker on its trailing split, the way a
-        // browser's new-tab button carries its dropdown) and settings.
-        // The tab navigator moved into the chevron menu and the
-        // palette — relocated, never dropped.
+        // Collapsed icon rail keeps its single `+` button pinned at the bottom.
+        // Expanded Liquid Obsidian sidebar has `+` integrated directly into
+        // the `[Logo] UNTERM  +` brand header, leaving the bottom completely
+        // clean smoked glass.
         if on_rail {
             self.append_sidebar_rail_footer(left, width, footer_top, footer_height, quads);
-            return;
         }
-        use unterm_services::i18n::t;
-        // The footer is one chrome line, not a two-line list row.
-        let row_height = footer_height;
-        let pad_y = (5.0 * pt).round();
-        let pill_top = footer_top + pad_y;
-        let pill_h = (row_height - pad_y * 2.0).max(1.0);
-        let text_offset = ((pill_h - self.window.chrome_font.metrics().height) / 2.0
-            + crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt)
-            .max(0.0);
-        let footer_left = left + inset;
-        let footer_width = (width - inset * 2.0).max(0.0);
-        let hovered = self.sidebar_footer_action_at(self.window.pointer.0, self.window.pointer.1);
-        let square = crate::sidebar::footer_mark_width(pill_h);
-        let (picker_left, picker_right, settings_left) =
-            self.sidebar_footer_zones(footer_left, footer_width, pill_h, pt);
-        let main_width = (picker_left - footer_left).max(1.0);
-        let split_width = (picker_right - footer_left).max(1.0);
-        let picker_width = (picker_right - picker_left).max(1.0);
-        let settings_width = (footer_left + footer_width - settings_left).max(square);
-        let ink = |on: bool| if on { foreground } else { chrome.dim_text };
-        let ghost_fill = if chrome.is_light {
-            [0.0, 0.0, 0.0, 0.045]
-        } else {
-            [1.0, 1.0, 1.0, 0.045]
-        };
-        let ghost_rim = if chrome.is_light {
-            [0.0, 0.0, 0.0, 0.09]
-        } else {
-            [1.0, 1.0, 1.0, 0.09]
-        };
-
-        // Left ghost capsule: [+ 新建会话 | ▾]
-        quads.backgrounds.extend(unterm_render::rounded::panel(
-            footer_left - 1.0,
-            pill_top - 1.0,
-            split_width + 2.0,
-            pill_h + 2.0,
-            radius + 1.0,
-            ghost_rim,
-        ));
-        quads.backgrounds.extend(unterm_render::rounded::panel(
-            footer_left,
-            pill_top,
-            split_width,
-            pill_h,
-            radius,
-            ghost_fill,
-        ));
-        if hovered == Some(0) {
-            quads.backgrounds.extend(unterm_render::rounded::panel(
-                footer_left,
-                pill_top,
-                main_width,
-                pill_h,
-                radius,
-                chrome.hover_bg,
-            ));
-        }
-        if hovered == Some(1) {
-            quads.backgrounds.extend(unterm_render::rounded::panel(
-                picker_left,
-                pill_top,
-                picker_width,
-                pill_h,
-                radius,
-                chrome.hover_bg,
-            ));
-        }
-        // Subtle 1px divider between "+ 新建会话" and "▾"
-        quads.backgrounds.push(unterm_render::quads::Quad {
-            left: picker_left,
-            top: pill_top + 5.0 * pt,
-            width: 1.0,
-            height: (pill_h - 10.0 * pt).max(1.0),
-            color: ghost_rim,
-        });
-
-        // Right square icon button: [⚙] (never truncates!)
-        quads.backgrounds.extend(unterm_render::rounded::panel(
-            settings_left - 1.0,
-            pill_top - 1.0,
-            settings_width + 2.0,
-            pill_h + 2.0,
-            radius + 1.0,
-            ghost_rim,
-        ));
-        quads.backgrounds.extend(unterm_render::rounded::panel(
-            settings_left,
-            pill_top,
-            settings_width,
-            pill_h,
-            radius,
-            if hovered == Some(2) {
-                chrome.hover_bg
-            } else {
-                ghost_fill
-            },
-        ));
-
-        let mut pen = footer_left + 8.0 * pt;
-        pen = self.append_chrome(
-            "+",
-            if hovered == Some(0) {
-                chrome.focus_rail
-            } else {
-                ink(false)
-            },
-            (pen, pill_top + text_offset),
-            quads,
-        );
-        pen += 5.0 * pt;
-        let new_label = self.chrome_fit(
-            &t("sidebar.new_session"),
-            (picker_left - pen - 4.0 * pt).max(0.0),
-        );
-        self.append_chrome(
-            &new_label,
-            ink(hovered == Some(0)),
-            (pen, pill_top + text_offset),
-            quads,
-        );
-        let wide = self.chrome_width("\u{25BE}");
-        let mut picker_ink = ink(hovered == Some(1));
-        if hovered != Some(1) {
-            picker_ink[3] *= 0.72;
-        }
-        self.append_chrome(
-            "\u{25BE}",
-            picker_ink,
-            (
-                picker_left + ((picker_width - wide) / 2.0).max(0.0),
-                pill_top + text_offset + 1.0 * pt,
-            ),
-            quads,
-        );
-        let gear_w = self.chrome_width("\u{EB51}");
-        self.append_chrome(
-            "\u{EB51}",
-            ink(hovered == Some(2)),
-            (
-                settings_left + ((settings_width - gear_w) / 2.0).max(0.0),
-                pill_top + text_offset,
-            ),
-            quads,
-        );
     }
 
     /// The line of facts about the pane in front, for the top bar.
