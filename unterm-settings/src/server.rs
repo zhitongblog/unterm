@@ -38,7 +38,7 @@ const MAX_BODY_BYTES: usize = 1024 * 1024;
 /// Bind the HTTP server, register its port in `~/.unterm/server.json`, and
 /// start serving on a background thread. Returns the bound port.
 /// The port this process's settings server listens on, once it does.
-fn served_port() -> u16 {
+pub fn served_port() -> u16 {
     SERVED_PORT.load(std::sync::atomic::Ordering::Relaxed)
 }
 

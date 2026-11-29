@@ -30,7 +30,7 @@ pub mod qrcode_svg;
 pub mod remote;
 pub mod server;
 
-pub use server::start_web_settings_server;
+pub use server::{served_port, start_web_settings_server};
 pub mod update_check;
 
 #[cfg(test)]

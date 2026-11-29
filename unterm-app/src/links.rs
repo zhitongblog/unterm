@@ -394,9 +394,32 @@ pub fn open(uri: &str) -> std::io::Result<()> {
 fn launch(uri: &str) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        // `start` needs an empty title first, or it treats the URL as one.
-        // And no console: this is a GUI binary, so `cmd` would otherwise flash
-        // a black window every time a link is clicked.
+        // Prefer Win32 ShellExecuteW directly: no cmd.exe quoting quirks,
+        // no console window flash, and respects the registered default browser.
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use winapi::um::shellapi::ShellExecuteW;
+        use winapi::um::winuser::SW_SHOWNORMAL;
+
+        let wide = |text: &str| -> Vec<u16> {
+            OsStr::new(text).encode_wide().chain(Some(0)).collect()
+        };
+        let verb = wide("open");
+        let target = wide(uri);
+        let result = unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if (result as isize) > 32 {
+            return Ok(());
+        }
+        // Fallback if ShellExecuteW returned an error code (<= 32).
         crate::git::hidden_command("cmd")
             .args(["/C", "start", "", uri])
             .spawn()

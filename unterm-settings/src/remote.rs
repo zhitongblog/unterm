@@ -1282,6 +1282,20 @@ fn resolve_rpc_cwd(
         })
 }
 
+fn extract_screen_text(res: &Value) -> Option<String> {
+    if let Some(t) = res.get("text").and_then(Value::as_str) {
+        return Some(t.to_string());
+    }
+    if let Some(lines) = res.get("lines").and_then(Value::as_array) {
+        let mut collected: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+        while collected.last().is_some_and(|l| l.trim().is_empty()) {
+            collected.pop();
+        }
+        return Some(collected.join("\n"));
+    }
+    res.as_str().map(str::to_string)
+}
+
 fn fetch_pane_scrollback_for_handoff(
     local_handler: &McpHandler,
     device: &PairedDevice,
@@ -1293,11 +1307,11 @@ fn fetch_pane_scrollback_for_handoff(
         device,
         target_instance,
         "screen.scrollback_text",
-        json!({ "id": pane_id, "max_lines": 160 }),
+        json!({ "id": pane_id, "pane_id": pane_id, "tail_lines": 160 }),
     ) {
-        if let Some(t) = res.get("text").and_then(Value::as_str) {
+        if let Some(t) = extract_screen_text(&res) {
             if !t.trim().is_empty() {
-                return t.to_string();
+                return t;
             }
         }
     }
@@ -1306,10 +1320,10 @@ fn fetch_pane_scrollback_for_handoff(
         device,
         target_instance,
         "screen.text",
-        json!({ "id": pane_id }),
+        json!({ "id": pane_id, "pane_id": pane_id }),
     ) {
-        if let Some(t) = res.get("text").and_then(Value::as_str) {
-            return t.to_string();
+        if let Some(t) = extract_screen_text(&res) {
+            return t;
         }
     }
     String::new()
@@ -1514,12 +1528,10 @@ pub fn collect_mobile_overview(
             &dummy_dev,
             target_inst.as_deref(),
             "screen.text",
-            json!({ "id": pane_id }),
+            json!({ "id": pane_id, "pane_id": pane_id }),
         ) {
-            if let Some(t) = res.get("text").and_then(Value::as_str) {
-                screen_text = t.to_string();
-            } else if let Some(t) = res.as_str() {
-                screen_text = t.to_string();
+            if let Some(t) = extract_screen_text(&res) {
+                screen_text = t;
             }
         }
         watched_cwd = resolve_rpc_cwd(
@@ -1988,5 +2000,24 @@ mod tests {
         // Revoking removes device and invalidates token immediately
         assert!(revoke_device(&dev.device_id).unwrap());
         assert!(authenticate_device_token(&token, "192.168.1.88").is_none());
+    }
+
+    #[test]
+    fn extract_screen_text_handles_lines_and_text_payloads() {
+        let lines_payload = json!({
+            "lines": ["$ ls", "Cargo.toml", "src", "", "   "],
+            "cols": 80,
+            "rows": 24
+        });
+        assert_eq!(
+            extract_screen_text(&lines_payload).as_deref(),
+            Some("$ ls\nCargo.toml\nsrc")
+        );
+
+        let text_payload = json!({ "text": "hello world" });
+        assert_eq!(
+            extract_screen_text(&text_payload).as_deref(),
+            Some("hello world")
+        );
     }
 }

@@ -10077,6 +10077,10 @@ impl App {
     }
 
     fn resolve_settings_http_port() -> u16 {
+        let local = unterm_settings::served_port();
+        if local != 0 {
+            return local;
+        }
         let current = unterm_services::server_info::read_current();
         if current.http_port != 0 {
             return current.http_port;
@@ -10093,9 +10097,22 @@ impl App {
     }
 
     /// Open Settings (`http://127.0.0.1:{port}`), falling back to the in-window
-    /// settings palette if the local HTTP server has not started yet.
+    /// settings palette only if the local HTTP server cannot be started or the
+    /// browser cannot be launched.
     fn open_settings(&mut self) {
-        let port = Self::resolve_settings_http_port();
+        let mut port = Self::resolve_settings_http_port();
+        if port == 0 && !crate::admin::is_admin_window() {
+            // Lazy-start the local Web Settings server on demand if startup
+            // discovery didn't record a port (e.g. Windows file-lock race or
+            // Core started without an HTTP port).
+            let token = unterm_services::server_info::read_current().auth_token;
+            let token = if token.is_empty() {
+                unterm_services::server_info::read().auth_token
+            } else {
+                token
+            };
+            port = unterm_settings::start_web_settings_server(token);
+        }
         if port == 0 {
             self.open_native_settings();
             return;

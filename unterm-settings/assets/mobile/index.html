@@ -419,6 +419,7 @@
 
     function applySnapshot(data) {
       if (!data) return;
+      const prevSessionsKey = JSON.stringify((state.sessions || []).map(s => (s.instance_id || '') + ':' + (s.pane_id ?? s.id)));
       state.instances = data.instances || [];
       state.inbox = data.inbox || [];
       state.agents = data.agents || [];
@@ -440,7 +441,7 @@
       if (typeof data.screen_text === 'string') {
         state.screenText = data.screen_text;
       }
-      if (!state.watchedPane && state.sessions.length > 0) {
+      if (state.watchedPane == null && state.sessions.length > 0) {
         state.watchedInstance = state.sessions[0].instance_id || '';
         state.watchedPane = state.sessions[0].pane_id ?? state.sessions[0].id;
       }
@@ -450,6 +451,19 @@
       }
       state.lastWaitingKey = waitingKey;
       updateBadges();
+      // On the terminal tab, update the screen in place so periodic WebSocket
+      // snapshots do not blur or clear #cmdInput while the user is typing.
+      if (state.tab === 'terminal') {
+        const pre = document.getElementById('termScreenPre');
+        if (pre) {
+          const atBottom = (pre.scrollHeight - pre.scrollTop - pre.clientHeight) < 24;
+          pre.textContent = state.screenText || '(空白分屏)';
+          if (atBottom) pre.scrollTop = pre.scrollHeight;
+          const nextSessionsKey = JSON.stringify(state.sessions.map(s => (s.instance_id || '') + ':' + (s.pane_id ?? s.id)));
+          if (prevSessionsKey !== nextSessionsKey) render();
+          return;
+        }
+      }
       render();
     }
 
@@ -532,16 +546,36 @@
       setTimeout(fetchOverview, 250);
     }
 
+    function extractScreenText(result) {
+      if (!result) return '';
+      if (typeof result === 'string') return result;
+      if (typeof result.text === 'string') return result.text;
+      if (Array.isArray(result.lines)) {
+        const lines = result.lines.slice();
+        while (lines.length > 0 && String(lines[lines.length - 1] || '').trim() === '') {
+          lines.pop();
+        }
+        return lines.join('\n');
+      }
+      return '';
+    }
+
     function openPaneTerminal(instance, paneId) {
       state.watchedInstance = instance || '';
       state.watchedPane = Number(paneId);
       state.tab = 'terminal';
       sendWs({ type: 'watch', instance: state.watchedInstance, pane_id: state.watchedPane });
-      callRpc(state.watchedInstance, 'screen.text', { id: state.watchedPane }).then(r => {
-        if (r && r.result && typeof r.result.text === 'string') {
-          state.screenText = r.result.text;
+      callRpc(state.watchedInstance, 'screen.text', { id: state.watchedPane, pane_id: state.watchedPane }).then(r => {
+        if (r && r.result) {
+          state.screenText = extractScreenText(r.result);
         }
-        render();
+        const pre = document.getElementById('termScreenPre');
+        if (state.tab === 'terminal' && pre) {
+          pre.textContent = state.screenText || '(空白分屏)';
+          pre.scrollTop = pre.scrollHeight;
+        } else {
+          render();
+        }
       });
       switchTab('terminal');
     }
