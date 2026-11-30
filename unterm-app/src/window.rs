@@ -1977,7 +1977,10 @@ impl App {
         // that already holds output, one column is not a narrow view of it,
         // it is the loss of it. Stand in the same default `window_width`
         // uses until the first real `Resized` says otherwise.
-        let sized = is_drawable_size(size.width, size.height);
+        let sized = is_drawable_size(size.width, size.height)
+            && size.width >= 200
+            && size.height >= 80
+            && window.is_minimized() != Some(true);
         let (window_width, window_height) = if sized {
             (size.width as f32, size.height as f32)
         } else {
@@ -2254,34 +2257,30 @@ impl App {
                     height: shell_h,
                     color: self.frame_surface(chrome.surface),
                 });
-                let margin = (7.0 * pt).round();
+                let margin = self.canvas_inset_margin();
                 if placements.len() > 1 {
                     // Multi-Pane Liquid Obsidian Split Mode: each split pane
                     // lives inside its own independent rounded obsidian glass
-                    // card framed by the smoked-glass shell.
-                    let pad_x = (6.0 * pt).round();
-                    let pad_y = (5.0 * pt).round();
+                    // card separated by a clean smoked-glass gutter.
                     let pane_r = (10.0 * pt).round();
                     for placement in &placements {
-                        let px = (placement.origin.0 - pad_x).max(shell_left + margin * 0.5);
-                        let py = (placement.origin.1 - pad_y).max(shell_top + margin * 0.5);
-                        let pw = (placement.cols as f32 * metrics.width + pad_x * 2.0)
-                            .min((shell_right - margin * 0.5 - px).max(1.0));
-                        let ph = (placement.rows as f32 * metrics.height + pad_y * 2.0)
-                            .min((shell_bottom - margin * 0.5 - py).max(1.0));
-                        let rim = if placement.session_id == session_id {
+                        let (px, py, pw, ph) =
+                            self.split_card_rect(placement, &placements, window_width);
+                        let is_focused = placement.session_id == session_id;
+                        let rim = if is_focused {
                             let mut c = chrome.focus_rail;
-                            c[3] = if chrome.is_light { 0.52 } else { 0.48 };
+                            c[3] = if chrome.is_light { 0.68 } else { 0.62 };
                             c
                         } else {
                             chrome.selected_outline
                         };
+                        let border = if is_focused { 1.5 } else { 1.0 };
                         quads.backgrounds.extend(unterm_render::rounded::panel(
-                            px - 1.0,
-                            py - 1.0,
-                            pw + 2.0,
-                            ph + 2.0,
-                            pane_r + 1.0,
+                            px - border,
+                            py - border,
+                            pw + border * 2.0,
+                            ph + border * 2.0,
+                            pane_r + border,
                             rim,
                         ));
                         quads.backgrounds.extend(unterm_render::rounded::panel(
@@ -2381,42 +2380,11 @@ impl App {
                 for image in &mut quads.inline_images[image_start..] {
                     image.glyph.quad.color = tint;
                 }
-            } else if placements.len() > 1 {
-                // Zero-height split-pane focus indicator: a crisp 2pt accent
-                // top line with a subtle 4pt ambient glow on the focused pane.
-                let metrics = self.window.font.metrics();
-                let pt = self.chrome_pt();
-                let chrome = self.chrome();
-                let grid_right = placement.origin.0 + placement.cols as f32 * metrics.width;
-                let max_grid_right = placements
-                    .iter()
-                    .map(|p| p.origin.0 + p.cols as f32 * metrics.width)
-                    .fold(0.0_f32, f32::max);
-                let pane_right = if (grid_right - max_grid_right).abs() <= 0.5 {
-                    self.terminal_left() + self.terminal_width()
-                } else {
-                    grid_right
-                };
-                let pane_width = (pane_right - placement.origin.0).max(0.0);
-                let bar_h = (2.0 * pt).round().max(2.0);
-                let glow_h = (4.0 * pt).round().max(2.0);
-                let mut glow = chrome.focus_rail;
-                glow[3] = 0.14;
-                quads.backgrounds.push(unterm_render::quads::Quad {
-                    left: placement.origin.0,
-                    top: placement.origin.1,
-                    width: pane_width,
-                    height: bar_h,
-                    color: chrome.focus_rail,
-                });
-                quads.backgrounds.push(unterm_render::quads::Quad {
-                    left: placement.origin.0,
-                    top: placement.origin.1 + bar_h,
-                    width: pane_width,
-                    height: glow_h,
-                    color: glow,
-                });
             }
+            // In Liquid Obsidian split-card mode, active pane focus is carried
+            // cleanly by the card's colored rounded border (`chrome.focus_rail`)
+            // rather than a flat top stripe that collides with the first text
+            // row and the top-right close button.
         }
         if placements.is_empty() {
             if session_id != 0 {
@@ -4358,8 +4326,8 @@ impl App {
         }
         let window_width = self.window.state.as_ref().map(|live| live.width).unwrap_or(800) as f32;
         let width = self.sidebar_width_now(window_width);
-        let top = self.terminal_top() - self.chrome_inset();
-        let height = self.terminal_height() + self.chrome_inset() * 2.0;
+        let top = self.top_bar_height();
+        let height = (self.window_height() - top - self.status_bar_height()).max(0.0);
         Some((0.0, top, width, height, self.sidebar_row_height()))
     }
 
@@ -4571,20 +4539,40 @@ impl App {
         }
     }
 
+    fn canvas_inset_margin(&self) -> f32 {
+        (7.0 * self.chrome_pt()).round()
+    }
+
     fn terminal_padding_left(&self) -> f32 {
-        (self.terminal_padding[0] * self.window.scale).round()
+        let pt = self.chrome_pt();
+        let min_clear = self.canvas_inset_margin() + (11.0 * pt).round();
+        (self.terminal_padding[0] * self.window.scale)
+            .round()
+            .max(min_clear)
     }
 
     fn terminal_padding_right(&self) -> f32 {
-        (self.terminal_padding[1] * self.window.scale).round()
+        let pt = self.chrome_pt();
+        let min_clear = self.canvas_inset_margin() + (11.0 * pt).round();
+        (self.terminal_padding[1] * self.window.scale)
+            .round()
+            .max(min_clear)
     }
 
     fn terminal_padding_top(&self) -> f32 {
-        (self.terminal_padding[2] * self.window.scale).round()
+        let pt = self.chrome_pt();
+        let min_clear = (self.canvas_inset_margin() * 0.5).round() + (9.0 * pt).round();
+        (self.terminal_padding[2] * self.window.scale)
+            .round()
+            .max(min_clear)
     }
 
     fn terminal_padding_bottom(&self) -> f32 {
-        (self.terminal_padding[3] * self.window.scale).round()
+        let pt = self.chrome_pt();
+        let min_clear = self.canvas_inset_margin() + (8.0 * pt).round();
+        (self.terminal_padding[3] * self.window.scale)
+            .round()
+            .max(min_clear)
     }
 
     /// How tall one chrome row is: its text plus the padding above and below.
@@ -4924,7 +4912,7 @@ impl App {
             }
             let mut pane_tint = foreground;
             pane_tint[3] *= 0.88;
-            for (part, tint) in [(0, pane_tint), (1, chrome.focus_rail)] {
+            for (part, tint) in [(0, pane_tint), (1, crate::brand::DOT_COLOR)] {
                 if let Some(slot) = self.window.atlas.get(key_for(part)) {
                     quads.glyphs.push(unterm_render::quads::glyph_quad(
                         slot,
@@ -4937,7 +4925,7 @@ impl App {
             }
             let mut wm_color = foreground;
             wm_color[3] *= 0.80;
-            let wm_top = (mid_y - line_h / 2.0 - 0.8 * pt).max(top);
+            let wm_top = (mid_y - line_h / 2.0 - 1.5 * pt).max(top);
             self.append_chrome(
                 "UNTERM",
                 wm_color,
@@ -5435,8 +5423,13 @@ impl App {
         }
         let pt = self.chrome_pt();
         let radius = crate::ui_tokens::CORNER_RADIUS * pt;
+        let topbar_nudge = if cfg!(target_os = "macos") {
+            crate::ui_tokens::TOPBAR_TEXT_NUDGE
+        } else {
+            -0.8
+        };
         let text_top = ((height - self.window.chrome_font.metrics().height) / 2.0
-            + crate::ui_tokens::TOPBAR_TEXT_NUDGE * pt)
+            + topbar_nudge * pt)
             .max(0.0);
 
         // Liquid Obsidian Top Bar: trailing monochrome action icons float
@@ -5495,7 +5488,9 @@ impl App {
                 let mut fill = crate::window_buttons::fill(style, button, state, chrome.is_light);
                 if button != crate::window_buttons::Button::Close {
                     if let Some(custom) = self.chrome_overrides.button_hover_background {
-                        fill = [custom[0], custom[1], custom[2], custom[3] * hover];
+                        if crate::chrome::is_light_surface(custom) == chrome.is_light {
+                            fill = [custom[0], custom[1], custom[2], custom[3] * hover];
+                        }
                     }
                 }
                 match style {
@@ -5527,7 +5522,12 @@ impl App {
                         self.chrome_overrides.button_foreground
                     };
                     if let Some(custom) = custom {
-                        color = [custom[0], custom[1], custom[2], custom[3] * color[3]];
+                        // Only honor legacy `[window_frame]` button_fg when it
+                        // actually contrasts with the active theme's surface
+                        // polarity (e.g. skip dark-mode `#cccccc` on light UI).
+                        if crate::chrome::is_light_surface(custom) != chrome.is_light {
+                            color = [custom[0], custom[1], custom[2], custom[3] * color[3]];
+                        }
                     }
                 }
                 quads.backgrounds.extend(crate::window_buttons::glyph(
@@ -5692,20 +5692,24 @@ impl App {
                 // full strength, as 0.57.4 set it.
                 crate::topbar::Item::Wordmark => foreground,
                 crate::topbar::Item::Stats => chrome.dim_text,
-                // Liquid Obsidian Dynamic Island capsule: full-pill dark smoked
-                // glass with a 1px specular rim and warm orange status dot.
+                // Liquid Obsidian Dynamic Island capsule: full-pill smoked
+                // glass with a 1px specular rim and glowing status dot.
+                // `piece.left` and `piece.width` already include the capsule
+                // padding and status dot from `topbar::layout_with_proxy`.
                 crate::topbar::Item::Title => {
-                    let pad_x = (12.0 * pt).round();
+                    let (pad_x, dot_d, dot_gap) = crate::topbar::title_island_metrics(pt);
                     let inset = (3.5 * pt).round();
                     let pill_h = (height - inset * 2.0).max(1.0);
-                    // Visually center the Dynamic Island between the window top
-                    // edge and the inset terminal canvas top rim (+1.5pt down).
-                    let pill_top = inset + (1.5 * pt).round();
+                    // On macOS shift +1.5pt to align with traffic lights and
+                    // inset canvas; on Windows/Linux center directly in the bar.
+                    let pill_top = if cfg!(target_os = "macos") {
+                        inset + (1.5 * pt).round()
+                    } else {
+                        ((height - pill_h) / 2.0).round()
+                    };
                     let pill_r = pill_h / 2.0;
-                    let dot_d = (5.5 * pt).round().max(4.0);
-                    let dot_gap = (6.0 * pt).round();
-                    let pill_left = piece.left - pad_x - dot_d - dot_gap;
-                    let pill_w = piece.width + pad_x * 2.0 + dot_d + dot_gap;
+                    let pill_left = piece.left;
+                    let pill_w = piece.width;
                     let mut island_bg = self.window.colors.background;
                     island_bg[3] = 0.88;
                     quads.backgrounds.extend(unterm_render::rounded::panel(
@@ -5726,7 +5730,7 @@ impl App {
                     ));
                     let dot_x = pill_left + pad_x;
                     let dot_y = pill_top + ((pill_h - dot_d) / 2.0).round();
-                    // Soft warm-orange ambient halo behind the glowing status dot
+                    // Soft ambient halo behind the glowing status dot
                     let halo_d = dot_d + (4.0 * pt).round();
                     let mut halo = chrome.focus_rail;
                     halo[3] = 0.28;
@@ -5746,13 +5750,13 @@ impl App {
                         dot_d / 2.0,
                         chrome.focus_rail,
                     ));
-                    // Draw the title text optically centered inside the pill so
-                    // its midline matches the glowing dot to the exact pixel.
+                    let text_x = dot_x + dot_d + dot_gap;
+                    let title_nudge = if cfg!(target_os = "macos") { -1.5 } else { -1.2 };
                     let title_top = (pill_top
                         + (pill_h - self.window.chrome_font.metrics().height) / 2.0
-                        - 1.5 * pt)
+                        + title_nudge * pt)
                         .max(0.0);
-                    self.append_chrome(&text, foreground, (piece.left, title_top), quads);
+                    self.append_chrome(&text, foreground, (text_x, title_top), quads);
                     continue;
                 }
                 crate::topbar::Item::Cockpit if cockpit_waiting => {
@@ -5763,6 +5767,11 @@ impl App {
                 _ => chrome.dim_text,
             };
             if piece.item == crate::topbar::Item::Wordmark {
+                // When the expanded sidebar already displays `[Logo] UNTERM`
+                // directly below, omit the duplicate top-left wordmark icon.
+                if self.sidebar_brand_height() > 0.0 {
+                    continue;
+                }
                 // The icon's mark, in the icon's two colours — the
                 // prompt chevron in the chrome's foreground, the status
                 // dot in the icon's amber. Same geometry the installer
@@ -15287,9 +15296,13 @@ impl App {
             return false;
         };
         let metrics = self.window.font.metrics();
-        let left = self.terminal_left();
-        let width = self.terminal_width();
-        let top = (live.height as f32 - self.status_bar_height() - metrics.height)
+        let window_width = live.width as f32;
+        let margin = self.canvas_inset_margin();
+        let shell_left = self.dock_width(metrics);
+        let shell_right = (window_width - self.git_panel_width_for(window_width)).max(shell_left);
+        let left = (shell_left + margin).min(window_width);
+        let width = (shell_right - margin - left).max(0.0);
+        let top = (live.height as f32 - self.status_bar_height() - margin - metrics.height)
             .max(self.terminal_top());
         if self.window.pointer.0 < left
             || self.window.pointer.0 >= left + width
@@ -15933,48 +15946,51 @@ impl App {
             );
             if !hint.is_empty() {
                 let pt = self.chrome_pt();
+                let cap_pad_x = (5.0 * pt).round();
+                let max_hint_right = left + width - metrics.width * 1.2 - cap_pad_x;
                 let hint_cols = crate::sidebar::columns(hint) as f32;
                 let hint_w = metrics.width * hint_cols;
-                let hint_left = (left + width - hint_w - metrics.width * 1.5)
-                    .max(left + metrics.width * (crate::sidebar::columns(text) as f32 + 2.5));
-                // Hardware keycap badge behind right-aligned hints / shortcuts
-                let cap_pad_x = (5.0 * pt).round();
-                let cap_pad_y = (2.0 * pt).round();
-                let cap_r = (4.0 * pt).round();
-                let cap_bg = if chrome.is_light {
-                    [0.0, 0.0, 0.0, 0.06]
-                } else {
-                    [1.0, 1.0, 1.0, 0.06]
-                };
-                let cap_rim = if chrome.is_light {
-                    [0.0, 0.0, 0.0, 0.12]
-                } else {
-                    [1.0, 1.0, 1.0, 0.12]
-                };
-                quads.backgrounds.extend(unterm_render::rounded::panel(
-                    hint_left - cap_pad_x - 1.0,
-                    row_top + cap_pad_y - 1.0,
-                    hint_w + cap_pad_x * 2.0 + 2.0,
-                    (metrics.height - cap_pad_y * 2.0 + 2.0).max(1.0),
-                    cap_r + 1.0,
-                    cap_rim,
-                ));
-                quads.backgrounds.extend(unterm_render::rounded::panel(
-                    hint_left - cap_pad_x,
-                    row_top + cap_pad_y,
-                    hint_w + cap_pad_x * 2.0,
-                    (metrics.height - cap_pad_y * 2.0).max(1.0),
-                    cap_r,
-                    cap_bg,
-                ));
-                crate::terminal::append_text(
-                    hint,
-                    &mut self.window.font,
-                    &mut self.window.atlas,
-                    if *selected { foreground } else { hint_ink },
-                    (hint_left, row_top),
-                    quads,
-                );
+                let min_hint_left = left + metrics.width * (crate::sidebar::columns(text) as f32 + 2.5);
+                let hint_left = (max_hint_right - hint_w).max(min_hint_left);
+                if hint_left + hint_w + cap_pad_x <= left + width - 4.0 {
+                    // Hardware keycap badge behind right-aligned hints / shortcuts
+                    let cap_pad_y = (2.0 * pt).round();
+                    let cap_r = (4.0 * pt).round();
+                    let cap_bg = if chrome.is_light {
+                        [0.0, 0.0, 0.0, 0.06]
+                    } else {
+                        [1.0, 1.0, 1.0, 0.06]
+                    };
+                    let cap_rim = if chrome.is_light {
+                        [0.0, 0.0, 0.0, 0.12]
+                    } else {
+                        [1.0, 1.0, 1.0, 0.12]
+                    };
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        hint_left - cap_pad_x - 1.0,
+                        row_top + cap_pad_y - 1.0,
+                        hint_w + cap_pad_x * 2.0 + 2.0,
+                        (metrics.height - cap_pad_y * 2.0 + 2.0).max(1.0),
+                        cap_r + 1.0,
+                        cap_rim,
+                    ));
+                    quads.backgrounds.extend(unterm_render::rounded::panel(
+                        hint_left - cap_pad_x,
+                        row_top + cap_pad_y,
+                        hint_w + cap_pad_x * 2.0,
+                        (metrics.height - cap_pad_y * 2.0).max(1.0),
+                        cap_r,
+                        cap_bg,
+                    ));
+                    crate::terminal::append_text(
+                        hint,
+                        &mut self.window.font,
+                        &mut self.window.atlas,
+                        if *selected { foreground } else { hint_ink },
+                        (hint_left, row_top),
+                        quads,
+                    );
+                }
             }
         }
 
@@ -16129,11 +16145,14 @@ impl App {
         };
         let metrics = self.window.font.metrics();
         let height = self.window.state.as_ref().map(|live| live.height).unwrap_or(0) as f32;
-        let left = self.terminal_left();
-        let width = self.terminal_width().min(window_width - left);
-        let top = (height - self.status_bar_height() - metrics.height).max(self.terminal_top());
-        let chrome = self.chrome();
         let pt = self.chrome_pt();
+        let margin = self.canvas_inset_margin();
+        let shell_left = self.dock_width(metrics);
+        let shell_right = (window_width - self.git_panel_width_for(window_width)).max(shell_left);
+        let left = (shell_left + margin).min(window_width);
+        let width = (shell_right - margin - left).max(0.0);
+        let top = (height - self.status_bar_height() - margin - metrics.height).max(self.terminal_top());
+        let chrome = self.chrome();
         let bar_bg = if chrome.is_light {
             mix(self.window.colors.background, [1.0, 1.0, 1.0, 1.0], 0.72)
         } else {
@@ -16740,36 +16759,31 @@ impl App {
         if placements.len() < 2 {
             return Vec::new();
         }
-        let metrics = self.window.font.metrics();
+        let pt = self.chrome_pt();
+        let window_width = self.window_width();
         let Some(active) = self.window.tab_id.and_then(|tab| self.window.tabs.active_pane(tab)) else {
             return Vec::new();
         };
-        let max_grid_right = placements
-            .iter()
-            .map(|placement| placement.origin.0 + placement.cols as f32 * metrics.width)
-            .fold(f32::NEG_INFINITY, f32::max);
+        let btn_size = (20.0 * pt).round().max(18.0);
+        let inset_x = (6.0 * pt).round();
+        let inset_y = (6.0 * pt).round();
         placements
-            .into_iter()
-            // 0.57.4 intentionally shows exactly one close affordance: on the
-            // active pane.  A button on every pane leaves an X floating in the
-            // middle of a left/right split and reads as a misplaced control.
+            .iter()
+            // Show exactly one close affordance on the active split pane card.
             .filter(|placement| placement.session_id == active)
             .map(|placement| {
-                let grid_right = placement.origin.0 + placement.cols as f32 * metrics.width;
-                let pane_right = if (grid_right - max_grid_right).abs() <= 0.5 {
-                    self.terminal_left() + self.terminal_width()
-                } else {
-                    grid_right
-                };
-                let button_width = metrics.width * 3.0;
-                let button_height = metrics.height;
+                let (card_left, card_top, card_w, _card_h) =
+                    self.split_card_rect(placement, &placements, window_width);
+                let card_right = card_left + card_w;
+                let left = (card_right - inset_x - btn_size).max(card_left + 2.0);
+                let top = card_top + inset_y;
                 (
                     placement.session_id,
-                    (pane_right - button_width).max(0.0),
-                    placement.origin.1 - metrics.height * 0.28,
-                    button_width,
-                    button_height,
-                    pane_right,
+                    left,
+                    top,
+                    btn_size,
+                    btn_size,
+                    card_right - inset_x,
                 )
             })
             .collect()
@@ -16792,32 +16806,26 @@ impl App {
             return;
         }
         let chrome = self.chrome();
+        let pt = self.chrome_pt();
         let hovered = self.pane_close_button_at(self.window.pointer.0, self.window.pointer.1);
-        for (session_id, left, top, width, height, pane_right) in buttons {
+        for (session_id, left, top, width, height, _pane_right) in buttons {
             let hover = hovered == Some(session_id);
-            let chip = (height * 0.82).min(width * 0.82);
-            let arm = (chip * 0.22).max(3.0);
-            let center_x = (pane_right - 5.0 * self.chrome_pt() - arm).max(left + arm);
+            let center_x = left + width / 2.0;
             let center_y = top + height / 2.0;
+            let arm = (3.4 * pt).round().max(3.0);
             if hover {
-                quads.backgrounds.push(unterm_render::quads::Quad {
-                    left: center_x - chip / 2.0,
-                    top: center_y - chip / 2.0,
-                    width: chip,
-                    height: chip,
-                    color: chrome.hover_bg,
-                });
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    left,
+                    top,
+                    width,
+                    height,
+                    (5.0 * pt).round(),
+                    chrome.hover_bg,
+                ));
             }
-            let mut color = if hover {
-                self.chrome_foreground()
-            } else {
-                self.chrome_foreground()
-            };
-            color[3] *= if hover { 0.9 } else { 0.26 };
-            // The old renderer hand-stroked the X above terminal glyphs.
-            // Using a font glyph changes its baseline and makes it sink into
-            // the first text row, which is the severe offset seen here.
-            let thick = (height / 12.0).max(1.6);
+            let mut color = self.chrome_foreground();
+            color[3] *= if hover { 0.92 } else { 0.42 };
+            let thick = (1.25 * pt).max(1.4);
             let steps = ((arm * 4.0).round() as i32).max(24);
             for step in -steps..=steps {
                 let t = step as f32 / steps as f32;
@@ -17207,6 +17215,137 @@ impl App {
             .map(|placement| placement.session_id)
     }
 
+    /// Compute the non-overlapping rounded card rectangle `(left, top, width, height)`
+    /// for one pane in multi-pane Liquid Obsidian split mode. Outer edges match
+    /// the single-pane inset canvas identically; interior seams split cleanly
+    /// at the midpoint between adjacent pane grids with a crisp smoked-glass gutter.
+    fn split_card_rect(
+        &self,
+        placement: &crate::panes::PanePlacement,
+        placements: &[crate::panes::PanePlacement],
+        window_width: f32,
+    ) -> (f32, f32, f32, f32) {
+        let metrics = self.window.font.metrics();
+        let pt = self.chrome_pt();
+        let margin = self.canvas_inset_margin();
+        let gutter = (6.0 * pt).round();
+        let shell_left = self.dock_width(metrics);
+        let shell_top = self.top_bar_height();
+        let shell_right = (window_width - self.git_panel_width_for(window_width)).max(shell_left);
+        let shell_bottom = (self.window_height() - self.status_bar_height()).max(shell_top);
+        let outer_left = shell_left + margin;
+        let outer_right = (shell_right - margin).max(outer_left + 1.0);
+        let outer_top = shell_top + (margin * 0.5).round();
+        let outer_bottom = (shell_bottom - margin).max(outer_top + 1.0);
+
+        let gx0 = placement.origin.0;
+        let gy0 = placement.origin.1;
+        let gx1 = gx0 + placement.cols as f32 * metrics.width;
+        let gy1 = gy0 + placement.rows as f32 * metrics.height;
+
+        let min_gx0 = placements
+            .iter()
+            .map(|p| p.origin.0)
+            .fold(f32::INFINITY, f32::min);
+        let max_gx1 = placements
+            .iter()
+            .map(|p| p.origin.0 + p.cols as f32 * metrics.width)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let min_gy0 = placements
+            .iter()
+            .map(|p| p.origin.1)
+            .fold(f32::INFINITY, f32::min);
+        let max_gy1 = placements
+            .iter()
+            .map(|p| p.origin.1 + p.rows as f32 * metrics.height)
+            .fold(f32::NEG_INFINITY, f32::max);
+
+        let left = if (gx0 - min_gx0).abs() <= 1.0 {
+            outer_left
+        } else {
+            let neighbor_right = placements
+                .iter()
+                .filter(|o| {
+                    let oy0 = o.origin.1;
+                    let oy1 = oy0 + o.rows as f32 * metrics.height;
+                    let ox1 = o.origin.0 + o.cols as f32 * metrics.width;
+                    ox1 <= gx0 + 1.0 && oy0 < gy1 && oy1 > gy0
+                })
+                .map(|o| o.origin.0 + o.cols as f32 * metrics.width)
+                .fold(f32::NEG_INFINITY, f32::max);
+            if neighbor_right.is_finite() {
+                ((neighbor_right + gx0) / 2.0 + gutter / 2.0).round()
+            } else {
+                (gx0 - (6.0 * pt).round()).max(outer_left)
+            }
+        };
+
+        let right = if (gx1 - max_gx1).abs() <= 1.0 {
+            outer_right
+        } else {
+            let neighbor_left = placements
+                .iter()
+                .filter(|o| {
+                    let oy0 = o.origin.1;
+                    let oy1 = oy0 + o.rows as f32 * metrics.height;
+                    o.origin.0 >= gx1 - 1.0 && oy0 < gy1 && oy1 > gy0
+                })
+                .map(|o| o.origin.0)
+                .fold(f32::INFINITY, f32::min);
+            if neighbor_left.is_finite() {
+                ((gx1 + neighbor_left) / 2.0 - gutter / 2.0).round()
+            } else {
+                (gx1 + (6.0 * pt).round()).min(outer_right)
+            }
+        };
+
+        let top = if (gy0 - min_gy0).abs() <= 1.0 {
+            outer_top
+        } else {
+            let neighbor_bottom = placements
+                .iter()
+                .filter(|o| {
+                    let ox0 = o.origin.0;
+                    let ox1 = ox0 + o.cols as f32 * metrics.width;
+                    let oy1 = o.origin.1 + o.rows as f32 * metrics.height;
+                    oy1 <= gy0 + 1.0 && ox0 < gx1 && ox1 > gx0
+                })
+                .map(|o| o.origin.1 + o.rows as f32 * metrics.height)
+                .fold(f32::NEG_INFINITY, f32::max);
+            if neighbor_bottom.is_finite() {
+                ((neighbor_bottom + gy0) / 2.0 + gutter / 2.0).round()
+            } else {
+                (gy0 - (5.0 * pt).round()).max(outer_top)
+            }
+        };
+
+        let bottom = if (gy1 - max_gy1).abs() <= 1.0 {
+            outer_bottom
+        } else {
+            let neighbor_top = placements
+                .iter()
+                .filter(|o| {
+                    let ox0 = o.origin.0;
+                    let ox1 = ox0 + o.cols as f32 * metrics.width;
+                    o.origin.1 >= gy1 - 1.0 && ox0 < gx1 && ox1 > gx0
+                })
+                .map(|o| o.origin.1)
+                .fold(f32::INFINITY, f32::min);
+            if neighbor_top.is_finite() {
+                ((gy1 + neighbor_top) / 2.0 - gutter / 2.0).round()
+            } else {
+                (gy1 + (5.0 * pt).round()).min(outer_bottom)
+            }
+        };
+
+        (
+            left,
+            top,
+            (right - left).max(1.0),
+            (bottom - top).max(1.0),
+        )
+    }
+
     fn placements(&self) -> Vec<crate::panes::PanePlacement> {
         let (Some(tab_id), Some(_live)) = (self.window.tab_id, self.window.state.as_ref()) else {
             return Vec::new();
@@ -17217,13 +17356,27 @@ impl App {
             .grid_for(self.terminal_width(), self.terminal_height());
         let left = self.terminal_left();
         let top = self.terminal_top();
-        self.window.tabs
-            .positions(tab_id, cols, rows)
+        let positioned = self.window.tabs.positions(tab_id, cols, rows);
+        let multi = positioned.len() > 1;
+        positioned
             .into_iter()
             .map(|placed| {
                 let mut placement = crate::panes::place(placed.pane_id, placed.rect, metrics);
                 placement.origin.0 += left;
                 placement.origin.1 += top;
+                // In multi-pane split mode, give interior horizontal seams one
+                // extra breathing column per side (total 3 cells) so adjacent
+                // rounded cards keep a crisp smoked-glass gutter AND inner text
+                // padding without overlapping each other.
+                if multi {
+                    if placed.rect.left > 0 && placement.cols > 2 {
+                        placement.origin.0 += metrics.width;
+                        placement.cols -= 1;
+                    }
+                    if placed.rect.left + placed.rect.width < cols && placement.cols > 2 {
+                        placement.cols -= 1;
+                    }
+                }
                 placement
             })
             .collect()
@@ -17234,6 +17387,15 @@ impl App {
     /// A shell wrapping at a width it is not shown at is the most confusing
     /// possible symptom, so this runs on every split and every resize.
     fn resize_panes(&mut self) {
+        // Never push a minimized / Windows iconic-titlebar size (~160x28) into
+        // ConPTY: a transient ~7-col resize wraps and scrolls away the shell's
+        // current prompt (`PS D:\pm\story>` -> `m\story>`) while PSReadLine
+        // still leaves the cursor at column 16.
+        if self.window.state.as_ref().is_some_and(|live| {
+            live.window.is_minimized() == Some(true) || live.width < 200 || live.height < 80
+        }) {
+            return;
+        }
         for placement in self.placements() {
             // Only a size the pane does not already have. Telling a PTY it is
             // the size it already is still costs a system call, and on Windows
@@ -17789,6 +17951,19 @@ impl ApplicationHandler for App {
                 // size now keeps the last size it really had and tells no
                 // pane anything.
                 if !is_drawable_size(size.width, size.height) {
+                    return;
+                }
+                // On Windows, minimizing/restoring can report an iconic
+                // titlebar size (~160x28) rather than (0, 0). Ignore it so we
+                // don't crush ConPTY down to ~7 columns and corrupt the prompt.
+                if size.width < 200
+                    || size.height < 80
+                    || self
+                        .window
+                        .state
+                        .as_ref()
+                        .is_some_and(|live| live.window.is_minimized() == Some(true))
+                {
                     return;
                 }
                 if let Some(live) = self.window.state.as_mut() {

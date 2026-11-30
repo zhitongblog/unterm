@@ -142,6 +142,16 @@ impl Placed {
     }
 }
 
+/// Padding, glowing status dot diameter, and dot-to-text gap inside the
+/// Liquid Obsidian Dynamic Island title capsule. Shared between layout and
+/// painting so hit-testing and borders never drift or collide with neighbors.
+pub fn title_island_metrics(pt: f32) -> (f32, f32, f32) {
+    let pad_x = (12.0 * pt).round();
+    let dot_d = (5.5 * pt).round().max(4.0);
+    let dot_gap = (6.0 * pt).round();
+    (pad_x, dot_d, dot_gap)
+}
+
 /// Lay the bar out.
 ///
 /// `measure` gives the width of a piece of text in the face it will be drawn
@@ -377,21 +387,19 @@ pub fn layout_with_proxy(
         let air = (12.0 * pt).round();
         let room_left = left + air;
         let room_right = right - air;
-        let wide = measure(title);
-        // Fluent puts the title straight after the icon; macOS and GNOME
-        // centre it.
-        let left_aligned = !native_traffic_lights()
-            && crate::window_buttons::style() == crate::window_buttons::Style::Fluent;
-        if wide <= (room_right - room_left).max(0.0) {
-            let at = if left_aligned {
-                left
-            } else {
-                ((width - wide) / 2.0).clamp(room_left, room_right - wide)
-            };
+        let text_wide = measure(title);
+        let (pad_x, dot_d, dot_gap) = title_island_metrics(pt);
+        let island_wide = text_wide + pad_x * 2.0 + dot_d + dot_gap;
+        if island_wide <= (room_right - room_left).max(0.0) {
+            // Center the Liquid Obsidian Dynamic Island cleanly in the top bar
+            // across all platforms, clamped between left chrome and right
+            // controls so the capsule and its status dot never collide with
+            // the wordmark or toolbar buttons.
+            let at = ((width - island_wide) / 2.0).clamp(room_left, room_right - island_wide);
             placed.push(Placed {
                 item: Item::Title,
                 left: at,
-                width: wide,
+                width: island_wide,
                 icon: None,
                 label: title.to_string(),
                 tooltip: None,
