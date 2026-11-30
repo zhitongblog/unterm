@@ -1,17 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Unterm">
   <defs>
     <linearGradient id="bgS" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1C1F27"/>
-      <stop offset="100%" stop-color="#0B0C10"/>
+      <stop offset="0%" stop-color="#1B1E28"/>
+      <stop offset="100%" stop-color="#0C0D12"/>
     </linearGradient>
-    <linearGradient id="emberS" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#FF9F40"/>
+    <linearGradient id="emberS" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFB84D"/>
       <stop offset="100%" stop-color="#EA580C"/>
     </linearGradient>
   </defs>
-  <!-- Optical master for 16-64px: bolder glass panes + larger SoloMD orange cursor -->
-  <rect x="2" y="2" width="60" height="60" rx="14.5" fill="url(#bgS)" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.6"/>
-  <rect x="23" y="13" width="28.5" height="25" rx="6.5" fill="#FFFFFF" fill-opacity="0.14" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="1.8"/>
-  <rect x="12" y="23.5" width="33" height="27" rx="7" fill="#171A22" stroke="#FFFFFF" stroke-opacity="0.44" stroke-width="1.8"/>
-  <rect x="18.5" y="40" width="14" height="5" rx="2.5" fill="url(#emberS)"/>
+  <!-- Optical master for 16-64px: solid high-contrast ember + white twin panes -->
+  <rect x="2" y="2" width="60" height="60" rx="14.5" fill="url(#bgS)" stroke="#D7E1F0" stroke-opacity="0.38" stroke-width="1.8"/>
+  <rect x="24" y="11" width="29" height="26" rx="6.2" fill="url(#emberS)"/>
+  <rect x="8.3" y="22.5" width="36.4" height="32" rx="8.2" fill="#0E0F14" fill-opacity="0.92"/>
+  <rect x="10.5" y="24.7" width="32" height="27.6" rx="6.5" fill="#F8FAFC"/>
+  <path d="M17.5 33.2 L23.8 38.2 L17.5 43.2" fill="none" stroke="#12141C" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="26.6" y="40.2" width="10.8" height="4.8" rx="2.4" fill="url(#emberS)"/>
 </svg>

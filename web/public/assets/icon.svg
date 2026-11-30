@@ -1,45 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Unterm">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#191B22"/>
-      <stop offset="100%" stop-color="#0B0C10"/>
+      <stop offset="0%" stop-color="#1B1E28"/>
+      <stop offset="100%" stop-color="#0C0D12"/>
     </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
-      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0.07"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#D7E1F0" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#FFA548" stop-opacity="0.34"/>
     </linearGradient>
-    <linearGradient id="backPane" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04"/>
-    </linearGradient>
-    <linearGradient id="frontPane" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0%" stop-color="#272B36" stop-opacity="0.96"/>
-      <stop offset="100%" stop-color="#12141A" stop-opacity="0.98"/>
-    </linearGradient>
-    <linearGradient id="frontRim" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
-      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#FF9F40" stop-opacity="0.22"/>
-    </linearGradient>
-    <linearGradient id="ember" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#FF9F40"/>
+    <linearGradient id="emberPane" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFB84D"/>
       <stop offset="100%" stop-color="#EA580C"/>
     </linearGradient>
-    <radialGradient id="emberGlow" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#FF9F40" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#EA580C" stop-opacity="0"/>
-    </radialGradient>
+    <linearGradient id="frontCard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0E6F0"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FF962A"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
   </defs>
   <!-- Liquid Obsidian Squircle -->
-  <rect x="3" y="3" width="58" height="58" rx="14.5" fill="url(#bg)" stroke="url(#rim)" stroke-width="1.25"/>
-  <!-- Back Smoked-Glass Pane -->
-  <rect x="23" y="13.5" width="28" height="24.5" rx="6.5" fill="url(#backPane)" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.1"/>
-  <!-- Soft separation shadow -->
-  <rect x="13" y="25.5" width="32" height="26.5" rx="7" fill="#000000" fill-opacity="0.48"/>
-  <!-- Front Frosted Obsidian Pane -->
-  <rect x="12.5" y="23.5" width="32" height="26.5" rx="7" fill="url(#frontPane)" stroke="url(#frontRim)" stroke-width="1.25"/>
-  <!-- Subtle ember glow & SoloMD Warm Orange cursor bar -->
-  <ellipse cx="25" cy="42.5" rx="11" ry="5.5" fill="url(#emberGlow)"/>
-  <rect x="18.5" y="40.5" width="12.5" height="3.8" rx="1.9" fill="url(#ember)"/>
+  <rect x="3" y="3" width="58" height="58" rx="14.5" fill="url(#bg)" stroke="url(#rim)" stroke-width="1.7"/>
+  <!-- Solid Luminous Warm Ember Back Pane (AI Agent) -->
+  <rect x="24" y="11" width="29" height="26" rx="6.2" fill="url(#emberPane)"/>
+  <!-- Obsidian Separation Cutout -->
+  <rect x="8.3" y="22.5" width="36.4" height="32" rx="8.2" fill="#0E0F14" fill-opacity="0.90"/>
+  <!-- Crisp High-Contrast Porcelain Front Terminal Card -->
+  <rect x="10.5" y="24.7" width="32" height="27.6" rx="6.5" fill="url(#frontCard)"/>
+  <!-- Bold '>_' Terminal Prompt -->
+  <path d="M17.5 33.2 L23.8 38.2 L17.5 43.2" fill="none" stroke="#12141C" stroke-width="4.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="26.6" y="40.45" width="10.8" height="4.3" rx="2.15" fill="url(#bar)"/>
 </svg>

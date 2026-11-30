@@ -1,19 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="Unterm">
   <defs>
-    <linearGradient id="logoBack" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.18"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.05"/>
-    </linearGradient>
-    <linearGradient id="logoFront" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0%" stop-color="#292E3A"/>
-      <stop offset="100%" stop-color="#14161D"/>
-    </linearGradient>
-    <linearGradient id="logoEmber" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#FF9F40"/>
+    <linearGradient id="logoEmber" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFB84D"/>
       <stop offset="100%" stop-color="#EA580C"/>
     </linearGradient>
+    <linearGradient id="logoFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0E6F0"/>
+    </linearGradient>
   </defs>
-  <rect x="16" y="6" width="26" height="22" rx="6" fill="url(#logoBack)" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.4"/>
-  <rect x="6" y="16" width="29" height="24" rx="6.5" fill="url(#logoFront)" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="1.5"/>
-  <rect x="11.5" y="31.5" width="11.5" height="3.6" rx="1.8" fill="url(#logoEmber)"/>
+  <rect x="17" y="5" width="25" height="22" rx="5.5" fill="url(#logoEmber)"/>
+  <rect x="4" y="15" width="31" height="27" rx="7" fill="#0E0F14" fill-opacity="0.90"/>
+  <rect x="6" y="17" width="27" height="23" rx="5.6" fill="url(#logoFront)"/>
+  <path d="M12 24.2 L17.4 28.5 L12 32.8" fill="none" stroke="#12141C" stroke-width="4.0" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="19.8" y="30.2" width="9.2" height="3.8" rx="1.9" fill="url(#logoEmber)"/>
 </svg>

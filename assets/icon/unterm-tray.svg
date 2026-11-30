@@ -1,13 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 22 22">
-  <!-- macOS menu-bar template mark for Logo 9 (Twin Glass Panes):
-       monochrome black silhouette on transparent so AppKit tints it
-       automatically for both light and dark menu bars. -->
-  <!-- Back pane (upper-right L-frame, clipped cleanly around front pane) -->
+  <!-- macOS menu-bar template mark for High-Contrast Twin Panes -->
   <path d="M8.5 5.2 V4.8 A2.3 2.3 0 0 1 10.8 2.5 H17.2 A2.3 2.3 0 0 1 19.5 4.8 V11.2 A2.3 2.3 0 0 1 17.2 13.5 H16.6"
         fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-  <!-- Front pane (lower-left rounded frame) -->
   <rect x="2.5" y="7.5" width="12" height="12" rx="2.6"
         fill="none" stroke="#000" stroke-width="1.8"/>
-  <!-- Cursor bar inside front pane -->
-  <rect x="5.4" y="14.7" width="4.8" height="2.0" rx="1.0" fill="#000"/>
+  <path d="M5.3 11.4 L7.7 13.4 L5.3 15.4" fill="none" stroke="#000" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="8.7" y="14.35" width="3.8" height="1.7" rx="0.85" fill="#000"/>
 </svg>
