@@ -27,8 +27,8 @@ const cu = release.atomgitUrls;
 const hasStars = typeof stats.stars === "number" && stats.stars > 0;
 
 const shot = (name: string) => ({
-  src: `/assets/shots/${name}.webp?v=20261116`,
-  srcset: `/assets/shots/${name}-1000.webp?v=20261116 1000w, /assets/shots/${name}.webp?v=20261116 2000w`,
+  src: `/assets/shots/${name}.webp?v=20261130`,
+  srcset: `/assets/shots/${name}-1000.webp?v=20261130 1000w, /assets/shots/${name}.webp?v=20261130 2000w`,
 });
 
 const nativeThemes = [
@@ -246,7 +246,7 @@ unterm-cli agent inbox`;
     <p class="mt-6 text-lg sm:text-xl text-notion-muted max-w-2xl mx-auto leading-relaxed text-balance">{t("home.hero.sub")}</p>
     <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
       <a href="#pain-points" class="px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-400/40 hover:border-rose-300 text-rose-200 transition">⚡ {t("home.hero.pill.pain")}</a>
-      <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-sky-300">⚔️ {t("home.hero.pill.fleet")}</span>
+      <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-notion-teal">⚔️ {t("home.hero.pill.fleet")}</span>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-purple-300">📊 {t("home.hero.pill.hud")}</span>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-amber-300">🔍 {t("home.hero.pill.diff")}</span>
       <a href="#unzoo" class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-amber-400/40 hover:border-amber-300 text-amber-200 transition">🦁 {t("home.hero.pill.unzoo")}</a>
@@ -283,7 +283,7 @@ unterm-cli agent inbox`;
     </p>
   </div>
   <div class="relative max-w-6xl mx-auto px-4 sm:px-6 pb-20">
-    <div class="absolute inset-x-10 -inset-y-2 bg-gradient-to-r from-sky-500/10 via-amber-400/10 to-indigo-500/10 blur-3xl rounded-3xl"></div>
+    <div class="absolute inset-x-10 -inset-y-2 bg-gradient-to-r from-[#ea580c]/18 via-[#ff9f40]/12 to-[#ea580c]/10 blur-3xl rounded-3xl"></div>
     <img src={shot("hero-macos").src} srcset={shot("hero-macos").srcset}
          sizes="(min-width: 1152px) 1104px, 100vw"
          width="2000" height="1360" alt={t("home.hero.alt")}
@@ -334,7 +334,7 @@ unterm-cli agent inbox`;
   <div class="max-w-6xl mx-auto px-6">
     <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
       <div class="max-w-2xl">
-        <div class="text-xs font-mono uppercase tracking-widest text-sky-400">
+        <div class="text-xs font-mono uppercase tracking-widest text-notion-teal">
           {isZhCN ? "NATIVE CRAFT · 7 套原生主题与高辨识度分屏" : "NATIVE CRAFT · 7 THEMES & HIGH-CONTRAST SPLITS"}
         </div>
         <h2 class="mt-3 text-3xl sm:text-4xl font-semibold tracking-tight text-notion-ink text-balance">
@@ -356,7 +356,7 @@ unterm-cli agent inbox`;
             data-theme-json={JSON.stringify(th)}
             class={`theme-pill inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-mono border transition ${
               idx === 0
-                ? "bg-sky-500/15 border-sky-400 text-sky-200 shadow-sm"
+                ? "bg-[#ea580c]/15 border-[#ff9f40]/60 text-[#ff9f40] shadow-sm"
                 : "bg-notion-surface/60 border-notion-border text-notion-muted hover:text-notion-ink hover:border-notion-borderStrong"
             }`}
           >
@@ -495,7 +495,7 @@ unterm-cli agent inbox`;
 
     <div class="mt-10 grid md:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="rounded-xl border border-notion-border bg-notion-surface/50 p-5">
-        <div class="text-xs font-mono text-emerald-400">⚔️ NATIVE FLEET ARENA</div>
+        <div class="text-xs font-mono text-notion-teal">⚔️ NATIVE FLEET ARENA</div>
         <div class="mt-2 font-semibold text-notion-ink">
           {isZhCN ? "多 Agent 隔离 Worktree 并行竞速" : "Parallel Multi-Agent Arena"}
         </div>
@@ -507,7 +507,7 @@ unterm-cli agent inbox`;
       </div>
 
       <div class="rounded-xl border border-notion-border bg-notion-surface/50 p-5">
-        <div class="text-xs font-mono text-sky-400">📜 OSC 133 & SEARCH → AI</div>
+        <div class="text-xs font-mono text-notion-teal">📜 OSC 133 & SEARCH → AI</div>
         <div class="mt-2 font-semibold text-notion-ink">
           {isZhCN ? "失败命令块直达与搜索喂 AI" : "Failed-Block Jump & Search-to-AI"}
         </div>
@@ -544,7 +544,7 @@ unterm-cli agent inbox`;
     </div>
 
     <!-- Unterm x Unzoo Browser Synergy Banner -->
-    <div class="mt-6 rounded-2xl border border-amber-400/30 bg-gradient-to-r from-amber-500/10 via-notion-surface/80 to-sky-500/10 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+    <div class="mt-6 rounded-2xl border border-[#ff9f40]/30 bg-gradient-to-r from-[#ea580c]/14 via-notion-surface/85 to-[#ff9f40]/10 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
       <div class="max-w-2xl">
         <div class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300 text-xs font-mono">
           <span>🦁 UNTERM × UNZOO BROWSER</span>
@@ -620,8 +620,8 @@ unterm-cli agent inbox`;
       </ul>
       <p class="mt-6 text-sm text-notion-faint">{t("home.drive.note")}</p>
     </div>
-    <div class="rounded-xl border border-notion-border bg-[#141615] shadow-2xl shadow-black/50 overflow-hidden">
-      <div class="flex items-center gap-2 px-4 py-2.5 border-b border-white/10 bg-[#242625]">
+    <div class="rounded-xl border border-notion-border bg-notion-sunken shadow-2xl shadow-black/50 overflow-hidden">
+      <div class="flex items-center gap-2 px-4 py-2.5 border-b border-white/10 bg-notion-surface">
         <span class="w-3 h-3 rounded-full bg-red-500/70"></span><span class="w-3 h-3 rounded-full bg-yellow-500/70"></span><span class="w-3 h-3 rounded-full bg-green-500/70"></span>
         <span class="ml-2 text-xs font-mono text-zinc-400">zsh</span>
       </div>
@@ -883,7 +883,7 @@ unterm-cli agent inbox`;
           themeBtns.forEach((b) => {
             const on = b === btn;
             b.className = "theme-pill inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-mono border transition " +
-              (on ? "bg-sky-500/15 border-sky-400 text-sky-200 shadow-sm" : "bg-notion-surface/60 border-notion-border text-notion-muted hover:text-notion-ink hover:border-notion-borderStrong");
+              (on ? "bg-[#ea580c]/15 border-[#ff9f40]/60 text-[#ff9f40] shadow-sm" : "bg-notion-surface/60 border-notion-border text-notion-muted hover:text-notion-ink hover:border-notion-borderStrong");
           });
           const win = document.getElementById("live-theme-window");
           const top = document.getElementById("lt-topbar");
@@ -918,7 +918,7 @@ unterm-cli agent inbox`;
           if (sb) { sb.style.background = th.chrome; sb.style.borderColor = th.border; sb.style.color = th.muted; }
           if (actTab) { actTab.style.background = th.paneBg; actTab.style.borderColor = th.accent; }
           if (tabDot) { tabDot.style.background = th.accent; }
-          if (tabBadge) { tabBadge.style.color = th.accent; tabBadge.style.background = th.isLight ? "rgba(2,132,199,0.12)" : "rgba(56,189,248,0.18)"; }
+          if (tabBadge) { tabBadge.style.color = th.accent; tabBadge.style.background = th.isLight ? "rgba(194,65,12,0.12)" : "rgba(255,159,64,0.16)"; }
           if (thTag) { thTag.textContent = th.tag; thTag.style.borderColor = th.border; thTag.style.color = th.muted; }
           if (pAct) { pAct.style.background = th.paneBg; pAct.style.borderColor = th.accent; }
           if (pBar) { pBar.style.background = th.accent; }
@@ -928,7 +928,7 @@ unterm-cli agent inbox`;
           if (p1Title) { p1Title.style.color = th.text; }
           if (p2Title) { p2Title.style.color = th.muted; }
           if (sparkle) { sparkle.style.color = th.accent; }
-          if (actPill) { actPill.style.borderColor = th.accent; actPill.style.color = th.accent; actPill.style.background = th.isLight ? "rgba(2,132,199,0.10)" : "rgba(56,189,248,0.15)"; }
+          if (actPill) { actPill.style.borderColor = th.accent; actPill.style.color = th.accent; actPill.style.background = th.isLight ? "rgba(194,65,12,0.10)" : "rgba(255,159,64,0.14)"; }
           if (dimPill) { dimPill.style.borderColor = th.border; dimPill.style.color = th.muted; }
           if (code1) { code1.style.color = th.text; }
           if (code2) { code2.style.color = th.muted; }
