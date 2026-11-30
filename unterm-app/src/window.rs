@@ -3849,13 +3849,16 @@ impl App {
     fn sidebar_selection_fill(&self, active: bool) -> [f32; 4] {
         let chrome = self.chrome();
         if active {
-            chrome.selected_bg
+            // Subtle warm-amber frosted glass tint matching SoloMD × Liquid Obsidian
+            let tint = if chrome.is_light { 0.06 } else { 0.09 };
+            mix(chrome.selected_bg, chrome.focus_rail, tint)
         } else {
             chrome.hover_bg
         }
     }
 
-    /// Fluent's selection pill at the leading edge of a row.
+    /// Liquid Obsidian glowing warm-orange selection pill, cleanly inset from
+    /// the rounded card rim so it never collides with the corner curve.
     fn append_selection_pill(
         &self,
         tile_left: f32,
@@ -3867,11 +3870,24 @@ impl App {
         let wide = (crate::ui_tokens::SELECTION_PILL_WIDTH * pt).round().max(2.0);
         let tall = (crate::ui_tokens::SELECTION_PILL_HEIGHT * pt)
             .round()
-            .min((tile_height - 4.0 * pt).max(wide));
-        let inset = (1.5 * pt).round().max(1.0);
+            .min((tile_height - 8.0 * pt).max(wide));
+        let inset = (4.0 * pt).round().max(3.0);
+        let pill_x = tile_left + inset;
+        let pill_y = (tile_top + (tile_height - tall) / 2.0).round();
+        // Soft vertical ambient glow behind the warm-orange selection pill
+        let mut glow = self.chrome().focus_rail;
+        glow[3] = 0.22;
         quads.backgrounds.extend(unterm_render::rounded::panel(
-            tile_left + inset,
-            (tile_top + (tile_height - tall) / 2.0).round(),
+            pill_x - 2.0 * pt,
+            pill_y - 2.0 * pt,
+            wide + 4.0 * pt,
+            tall + 4.0 * pt,
+            (wide + 4.0 * pt) / 2.0,
+            glow,
+        ));
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            pill_x,
+            pill_y,
             wide,
             tall,
             wide / 2.0,
@@ -4669,14 +4685,14 @@ impl App {
     /// height stopped being right when rows took the height of what they
     /// hold -- a strip half empty still said it overflowed, drew a
     /// scrollbar, and scrolled its first project out of sight.
-    /// Height of the Liquid Obsidian brand header (`[Logo] UNTERM`) at the
+    /// Height of the Liquid Obsidian brand header (`[Logo] UNTERM   +`) at the
     /// top of the expanded left sidebar. Zero when folded to the icon rail.
     fn sidebar_brand_height(&self) -> f32 {
         if self.sidebar_on_rail() {
             return 0.0;
         }
         let pt = crate::chrome_font::point(self.window.scale);
-        (26.0 * pt).round()
+        (30.0 * pt).round()
     }
 
     fn sidebar_visible_rows(&self) -> Option<usize> {
@@ -4730,11 +4746,12 @@ impl App {
         // Expanded sidebar: `+` sits cleanly on the trailing edge of the
         // `[Logo] UNTERM` brand header row.
         let pt = crate::chrome_font::point(self.window.scale);
-        let inset = crate::ui_tokens::CHROME_PANEL_INSET * pt;
+        let side_inset = (10.0 * pt).round();
         let brand_h = self.sidebar_brand_height();
+        let mid_y = top + (brand_h * 0.56).round();
         let btn_size = (22.0 * pt).round().max(18.0);
-        let btn_left = left + width - inset - btn_size - 2.0 * pt;
-        let btn_top = top + ((brand_h - btn_size) / 2.0 + 2.0 * pt).round();
+        let btn_left = left + width - side_inset - btn_size;
+        let btn_top = (mid_y - btn_size / 2.0).round();
         if x >= btn_left && x < btn_left + btn_size && y >= btn_top && y < btn_top + btn_size {
             Some(0)
         } else {
@@ -4858,8 +4875,8 @@ impl App {
             return;
         };
         let pt = crate::chrome_font::point(self.window.scale);
-        let inset = crate::ui_tokens::CHROME_PANEL_INSET * pt;
-        let radius = crate::ui_tokens::CORNER_RADIUS * pt;
+        let inset = (10.0 * pt).round();
+        let radius = (9.0 * pt).round();
         let chrome = self.chrome();
         let foreground = self.chrome_foreground();
 
@@ -4885,13 +4902,15 @@ impl App {
         let first_row = top + brand_h + crate::ui_tokens::CHROME_SECTION_GAP * pt;
         let visible = self.sidebar_visible_rows().unwrap_or(1);
 
-        // Liquid Obsidian Brand Header (`[Twin Glass Panes] UNTERM`) pinned at
-        // the top of the expanded sidebar directly under the traffic lights.
+        // Liquid Obsidian Brand Header (`[Twin Glass Panes] UNTERM       +`)
+        // aligned on one crisp horizontal midline directly below the traffic lights.
         if brand_h > 0.0 {
+            let mid_y = top + (brand_h * 0.56).round();
+            let line_h = self.window.chrome_font.metrics().height;
             let mark_h = (15.0 * pt).round().max(12.0);
             let mark_w = (mark_h * crate::brand::ASPECT).round().max(12.0);
-            let brand_left = left + inset + 6.0 * pt;
-            let brand_top = top + ((brand_h - mark_h) / 2.0 + 2.0 * pt).round();
+            let brand_left = left + inset + 2.0 * pt;
+            let brand_top = (mid_y - mark_h / 2.0).round();
             let key_for = |part: u32| unterm_render::atlas::GlyphKey {
                 stack: crate::chrome_font::STACK,
                 face: usize::MAX,
@@ -4917,23 +4936,19 @@ impl App {
                 }
             }
             let mut wm_color = foreground;
-            wm_color[3] *= 0.82;
-            let wm_top = top
-                + ((brand_h - self.window.chrome_font.metrics().height) / 2.0
-                    + 2.0 * pt
-                    + crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt)
-                    .max(0.0);
+            wm_color[3] *= 0.80;
+            let wm_top = (mid_y - line_h / 2.0 - 0.8 * pt).max(top);
             self.append_chrome(
                 "UNTERM",
                 wm_color,
                 (brand_left + mark_w + 7.0 * pt, wm_top),
                 quads,
             );
-            // Trailing `+` New Session button right beside `UNTERM`
+            // Trailing `+` New Session button aligned on the exact same midline
             // (left-click: new session, right-click: shell selector).
             let btn_size = (22.0 * pt).round().max(18.0);
-            let btn_left = left + width - inset - btn_size - 2.0 * pt;
-            let btn_top = top + ((brand_h - btn_size) / 2.0 + 2.0 * pt).round();
+            let btn_left = left + width - inset - btn_size;
+            let btn_top = (mid_y - btn_size / 2.0).round();
             let plus_hovered =
                 self.sidebar_footer_action_at(self.window.pointer.0, self.window.pointer.1)
                     == Some(0);
@@ -4943,15 +4958,11 @@ impl App {
                     btn_top,
                     btn_size,
                     btn_size,
-                    radius,
+                    (6.0 * pt).round(),
                     chrome.hover_bg,
                 ));
             }
             let plus_w = self.chrome_width("+");
-            let plus_top = btn_top
-                + ((btn_size - self.window.chrome_font.metrics().height) / 2.0
-                    + crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt)
-                    .max(0.0);
             self.append_chrome(
                 "+",
                 if plus_hovered {
@@ -4959,7 +4970,7 @@ impl App {
                 } else {
                     chrome.dim_text
                 },
-                (btn_left + ((btn_size - plus_w) / 2.0).max(0.0), plus_top),
+                (btn_left + ((btn_size - plus_w) / 2.0).max(0.0), wm_top),
                 quads,
             );
         }
@@ -5162,6 +5173,16 @@ impl App {
                             radius,
                             self.sidebar_selection_fill(*active),
                         ));
+                        // Delicate 1px top specular highlight bevel on active frosted glass card
+                        if *active && !chrome.is_light && row_width > radius * 2.0 {
+                            quads.backgrounds.push(unterm_render::quads::Quad {
+                                left: row_left + radius,
+                                top: tile_top,
+                                width: row_width - radius * 2.0,
+                                height: 1.0,
+                                color: [1.0, 0.96, 0.90, 0.16],
+                            });
+                        }
                     }
                     if *active {
                         let now = std::time::Instant::now();
@@ -5192,17 +5213,19 @@ impl App {
                     }
 
                     let line = self.window.chrome_font.metrics().height;
-                    let nudge = crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt;
                     let line_gap = (2.0 * pt).round();
                     let (first_top, second_top) = if subtitle.is_some() {
+                        let nudge = crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt;
                         let block = line * 2.0 + line_gap;
                         let first = (tile_top + (tile_height - block) / 2.0 + nudge).max(tile_top);
                         (first, Some(first + line + line_gap))
                     } else {
-                        ((tile_top + (tile_height - line) / 2.0 + nudge).max(tile_top), None)
+                        ((tile_top + (tile_height - line) / 2.0 - 0.8 * pt).max(tile_top), None)
                     };
 
-                    let mut pen = row_left + 8.0 * pt;
+                    // Generous leading padding so the icon clears the inset
+                    // warm-orange selection pill cleanly.
+                    let mut pen = row_left + 12.0 * pt;
                     pen = self.append_chrome(
                         &icon.to_string(),
                         if crate::sidebar::is_agent_icon(*icon) {

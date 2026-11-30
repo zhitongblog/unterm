@@ -119,10 +119,10 @@ pub const CHROME_SCROLLBAR_TRACK_ALPHA: f32 = 0.16;
 /// Thumb opacity for theme-provided scrollbar colors.
 pub const CHROME_SCROLLBAR_THUMB_ALPHA: f32 = 0.74;
 
-/// Left tab bar geometry, in points: 172pt (~229px at 96dpi) is the golden
-/// balance between breathable 2-line smoked-glass cards and preserving full
-/// terminal column width on 13-14" laptops and multi-pane splits.
-pub const LEFT_TAB_BAR_WIDTH: f32 = 172.0;
+/// Left tab bar geometry, in points: 178pt gives generous 10pt outer breathing
+/// room around frosted glass tab cards while preserving full terminal column
+/// width on 13-14" laptops and multi-pane splits.
+pub const LEFT_TAB_BAR_WIDTH: f32 = 178.0;
 pub const LEFT_TAB_BAR_MIN_WIDTH: f32 = 144.0;
 /// The strip folded to a column of icons: 36pt (48px) compact navigation rail.
 pub const LEFT_TAB_BAR_RAIL_WIDTH: f32 = 36.0;
