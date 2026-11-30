@@ -5223,26 +5223,20 @@ impl App {
                         ((tile_top + (tile_height - line) / 2.0 - 0.8 * pt).max(tile_top), None)
                     };
 
-                    // Generous leading padding so the icon clears the inset
-                    // warm-orange selection pill cleanly.
-                    let mut pen = row_left + 12.0 * pt;
-                    pen = self.append_chrome(
-                        &icon.to_string(),
-                        if crate::sidebar::is_agent_icon(*icon) {
-                            let mut c = chrome.focus_rail;
-                            if !*active && !hovered {
-                                c[3] = 0.86;
-                            }
-                            c
-                        } else if *active {
-                            foreground
-                        } else {
-                            chrome.dim_text
-                        },
-                        (pen, first_top),
-                        quads,
-                    );
-                    pen += 7.0 * pt;
+                    // Generous leading padding so content clears the inset
+                    // warm-orange selection pill cleanly. Plain shell tabs omit
+                    // the boxy `>_` glyph for ultra-clean Design D typography;
+                    // AI Agent sessions (Claude / Codex / Gemini) keep their
+                    // warm-orange agent mark.
+                    let mut pen = row_left + 13.0 * pt;
+                    if crate::sidebar::is_agent_icon(*icon) {
+                        let mut c = chrome.focus_rail;
+                        if !*active && !hovered {
+                            c[3] = 0.86;
+                        }
+                        pen = self.append_chrome(&icon.to_string(), c, (pen, first_top), quads);
+                        pen += 7.0 * pt;
+                    }
                     let text_left = pen;
 
                     // The row's one status mark, against the right edge of
