@@ -3807,13 +3807,16 @@ impl App {
         // guessing one.
         if let Some(at) = self.tree_row_at(self.window.pointer.0, self.window.pointer.1) {
             if at >= scroll && at - scroll < rows.len() {
-                quads.backgrounds.push(unterm_render::quads::Quad {
-                    left,
-                    top: top + (at - scroll) as f32 * metrics.height,
-                    width: width - 1.0,
-                    height: metrics.height,
-                    color: chrome.hover_bg,
-                });
+                let pt = self.chrome_pt();
+                let inset = (4.0 * pt).round();
+                quads.backgrounds.extend(unterm_render::rounded::panel(
+                    left + inset,
+                    top + (at - scroll) as f32 * metrics.height,
+                    (width - inset * 2.0).max(1.0),
+                    metrics.height,
+                    crate::ui_tokens::CORNER_RADIUS * pt,
+                    chrome.hover_bg,
+                ));
             }
         }
 
@@ -4288,7 +4291,7 @@ impl App {
     fn sidebar_row_bounds(&self, index: usize) -> Option<(f32, f32)> {
         let (_left, top, _width, height, _) = self.sidebar_dock()?;
         let pt = crate::chrome_font::point(self.window.scale);
-        let first = top + crate::ui_tokens::CHROME_SECTION_GAP * pt;
+        let first = top + self.sidebar_brand_height() + crate::ui_tokens::CHROME_SECTION_GAP * pt;
         let visible = self.sidebar_visible_rows()?;
         let rows = self.sidebar_rows();
         let scroll = crate::sidebar::clamp_scroll(self.window.sidebar_scroll, rows.len(), visible);
@@ -4737,33 +4740,6 @@ impl App {
         } else {
             None
         }
-    }
-
-    /// Where the footer's three controls sit: `(picker_left, picker_right,
-    /// settings_left)`.
-    ///
-    /// The shell picker rides the trailing edge of the new-session label --
-    /// a split button, the way a browser's new-tab button carries its
-    /// dropdown -- rather than being parked across the row next to settings,
-    /// where it read as a control nobody could name. One function for both
-    /// hit-testing and drawing, so the two cannot drift apart.
-    fn sidebar_footer_zones(
-        &mut self,
-        footer_left: f32,
-        footer_width: f32,
-        row_height: f32,
-        pt: f32,
-    ) -> (f32, f32, f32) {
-        let square = crate::sidebar::footer_mark_width(row_height);
-        // Settings is a crisp square icon button (`⚙`) so it never truncates
-        // to `⚙ ...` and leaves full room for `+ 新建会话` / `+ New`.
-        let settings_width = square;
-        let settings_left = (footer_left + footer_width - settings_width)
-            .max(footer_left + square * 2.0);
-        let gap = (6.0 * pt).round();
-        let split_right = (settings_left - gap).max(footer_left + square);
-        let picker_left = (split_right - (square * 0.88).round()).max(footer_left);
-        (picker_left, split_right, settings_left)
     }
 
     /// A press on the tab strip. Returns true when the strip took it.
@@ -8253,20 +8229,17 @@ impl App {
         let chrome = self.chrome();
         let pointer = self.window.pointer;
 
-        quads.backgrounds.extend(unterm_render::rounded::panel(
-            left,
-            top,
-            width,
-            height,
-            self.corner_radius(),
-            chrome.surface,
-        ));
+        // Seamless Liquid Obsidian smoked-glass right dock matching the left
+        // sidebar: extends from top_bar_height to window_height with no harsh
+        // vertical seam against the inset floating obsidian terminal canvas.
+        let full_top = self.top_bar_height();
+        let full_height = (self.window_height() - full_top).max(height);
         quads.backgrounds.push(unterm_render::quads::Quad {
             left,
-            top,
-            width: 1.0,
-            height,
-            color: chrome.outer_edge,
+            top: full_top,
+            width,
+            height: full_height,
+            color: self.frame_surface(chrome.surface),
         });
         let max_cols = ((width / metrics.width.max(1.0)) as usize).saturating_sub(2).max(8);
         let fitted_heading = crate::sidebar::fit(&heading, max_cols);
@@ -13348,25 +13321,26 @@ impl App {
             height: self.terminal_height(),
             color: [0.02, 0.02, 0.02, 0.82],
         });
-        let fill = mix(
-            self.window.colors.background,
-            self.window.colors.foreground,
-            0.10,
-        );
+        let chrome = self.chrome();
+        let fill = if chrome.is_light {
+            mix(self.window.colors.background, [1.0, 1.0, 1.0, 1.0], 0.72)
+        } else {
+            [0.095, 0.091, 0.086, 0.97]
+        };
         self.append_flyout(left, top, card_width, card_height, fill, quads);
 
         let fg = self.window.colors.foreground;
         let is_zh = unterm_services::i18n::current_locale().starts_with("zh");
         let title = if is_zh {
-            "\u{25C6} 手机扫码远程监控与审批 (Pocket Unterm)"
+            "\u{2726} 手机扫码远程监控与审批 · Unterm Pocket"
         } else {
-            "\u{25C6} Pocket Unterm Mobile Remote"
+            "\u{2726} Pocket Unterm Mobile Remote"
         };
         crate::terminal::append_text(
             title,
             &mut self.window.font,
             &mut self.window.atlas,
-            [0.38, 0.69, 0.94, 1.0],
+            chrome.focus_rail,
             (left + metrics.width * 2.0, top + metrics.height * 0.8),
             quads,
         );
@@ -16139,16 +16113,34 @@ impl App {
         let metrics = self.window.font.metrics();
         let height = self.window.state.as_ref().map(|live| live.height).unwrap_or(0) as f32;
         let left = self.terminal_left();
-        let width = self.terminal_width();
+        let width = self.terminal_width().min(window_width - left);
         let top = (height - self.status_bar_height() - metrics.height).max(self.terminal_top());
+        let chrome = self.chrome();
+        let pt = self.chrome_pt();
+        let bar_bg = if chrome.is_light {
+            mix(self.window.colors.background, [1.0, 1.0, 1.0, 1.0], 0.72)
+        } else {
+            [0.095, 0.091, 0.086, 0.96]
+        };
+        // Liquid Obsidian smoked-glass search bar with 1px warm-orange top accent hairline
+        quads.backgrounds.push(unterm_render::quads::Quad {
+            left,
+            top: top - 1.0,
+            width,
+            height: 1.0,
+            color: {
+                let mut accent = chrome.focus_rail;
+                accent[3] = 0.45;
+                accent
+            },
+        });
         quads.backgrounds.push(unterm_render::quads::Quad {
             left,
             top,
-            width: width.min(window_width - left),
+            width,
             height: metrics.height,
-            color: self.window.colors.foreground,
+            color: bar_bg,
         });
-        let background = self.window.colors.background;
         let button_cells = 21usize;
         let columns = (width / metrics.width.max(1.0)).floor().max(0.0) as usize;
         let label = crate::sidebar::fit(&label, columns.saturating_sub(button_cells + 2));
@@ -16156,14 +16148,14 @@ impl App {
             &label,
             &mut self.window.font,
             &mut self.window.atlas,
-            background,
+            self.window.colors.foreground,
             (left + metrics.width, top),
             quads,
         );
 
         let has_pattern = !search.pattern.is_empty();
         let has_match = search.current().is_some();
-        let dim_ink = self.chrome().dim_text;
+        let dim_ink = chrome.dim_text;
         let buttons = [
             ("✦AI", 5usize),
             ("⌫", 3usize),
@@ -16172,19 +16164,30 @@ impl App {
             (mode, 4usize),
             ("×", 3usize),
         ];
+        let btn_radius = (4.5 * pt).round();
         let mut pen = left + width - button_cells as f32 * metrics.width;
         for (text, cells) in buttons {
             let button_width = cells as f32 * metrics.width;
-            quads.backgrounds.push(unterm_render::quads::Quad {
-                left: pen + 1.0,
-                top: top + 1.0,
-                width: (button_width - 2.0).max(0.0),
-                height: (metrics.height - 2.0).max(0.0),
-                color: self.window.colors.background,
-            });
+            let btn_bg = if text == "✦AI" && has_match {
+                let mut c = chrome.focus_rail;
+                c[3] = 0.16;
+                c
+            } else {
+                chrome.hover_bg
+            };
+            quads.backgrounds.extend(unterm_render::rounded::panel(
+                pen + 2.0,
+                top + 2.0,
+                (button_width - 4.0).max(1.0),
+                (metrics.height - 4.0).max(1.0),
+                btn_radius,
+                btn_bg,
+            ));
             let text_width = text.chars().count() as f32 * metrics.width;
             let ink = if (text == "⌫" && !has_pattern) || (text == "✦AI" && !has_match) {
                 dim_ink
+            } else if text == "✦AI" {
+                chrome.focus_rail
             } else {
                 self.window.colors.foreground
             };

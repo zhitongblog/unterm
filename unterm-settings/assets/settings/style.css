@@ -472,18 +472,18 @@ section > div[x-show] > h2 + p {
 .bg-notion-green\/10,
 .bg-notion-green\/15,
 .bg-notion-green\/20 {
-  background-color: rgba(215, 180, 106, .12) !important;
+  background-color: rgba(234, 88, 12, .14) !important;
 }
 
 .border-notion-green,
 .border-notion-green\/40,
 .border-notion-green\/50,
 .border-notion-green\/60 {
-  border-color: rgba(215, 180, 106, .48) !important;
+  border-color: rgba(255, 159, 64, .48) !important;
 }
 
 .ring-notion-green\/40 {
-  --tw-ring-color: rgba(215, 180, 106, .36) !important;
+  --tw-ring-color: rgba(255, 159, 64, .36) !important;
 }
 
 .accent-notion-green {
