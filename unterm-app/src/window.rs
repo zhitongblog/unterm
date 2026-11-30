@@ -5703,8 +5703,11 @@ impl App {
                 // glass with a 1px specular rim and warm orange status dot.
                 crate::topbar::Item::Title => {
                     let pad_x = (12.0 * pt).round();
-                    let inset = (3.0 * pt).round();
+                    let inset = (3.5 * pt).round();
                     let pill_h = (height - inset * 2.0).max(1.0);
+                    // Visually center the Dynamic Island between the window top
+                    // edge and the inset terminal canvas top rim (+1.5pt down).
+                    let pill_top = inset + (1.5 * pt).round();
                     let pill_r = pill_h / 2.0;
                     let dot_d = (5.5 * pt).round().max(4.0);
                     let dot_gap = (6.0 * pt).round();
@@ -5714,7 +5717,7 @@ impl App {
                     island_bg[3] = 0.88;
                     quads.backgrounds.extend(unterm_render::rounded::panel(
                         pill_left - 1.0,
-                        inset - 1.0,
+                        pill_top - 1.0,
                         pill_w + 2.0,
                         pill_h + 2.0,
                         pill_r + 1.0,
@@ -5722,14 +5725,14 @@ impl App {
                     ));
                     quads.backgrounds.extend(unterm_render::rounded::panel(
                         pill_left,
-                        inset,
+                        pill_top,
                         pill_w,
                         pill_h,
                         pill_r,
                         island_bg,
                     ));
                     let dot_x = pill_left + pad_x;
-                    let dot_y = inset + ((pill_h - dot_d) / 2.0).round();
+                    let dot_y = pill_top + ((pill_h - dot_d) / 2.0).round();
                     // Soft warm-orange ambient halo behind the glowing status dot
                     let halo_d = dot_d + (4.0 * pt).round();
                     let mut halo = chrome.focus_rail;
@@ -5750,7 +5753,14 @@ impl App {
                         dot_d / 2.0,
                         chrome.focus_rail,
                     ));
-                    foreground
+                    // Draw the title text optically centered inside the pill so
+                    // its midline matches the glowing dot to the exact pixel.
+                    let title_top = (pill_top
+                        + (pill_h - self.window.chrome_font.metrics().height) / 2.0
+                        - 1.5 * pt)
+                        .max(0.0);
+                    self.append_chrome(&text, foreground, (piece.left, title_top), quads);
+                    continue;
                 }
                 crate::topbar::Item::Cockpit if cockpit_waiting => {
                     crate::cockpit::Badge::NeedsYou.color()

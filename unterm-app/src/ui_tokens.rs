@@ -55,8 +55,9 @@ pub const STATUS_BAR_VERTICAL_PADDING: f32 = 2.5;
 pub const CHROME_TEXT_BASELINE_NUDGE: f32 = -2.0;
 /// Optical baseline nudge for top-bar text and icons so Latin titles (`tmp`),
 /// CJK labels (`代理`), monochrome toolbar icons, the Dynamic Island status
-/// dot, and the macOS traffic lights all share one crisp horizontal midline.
-pub const TOPBAR_TEXT_NUDGE: f32 = -0.8;
+/// dot, and the macOS traffic lights all share the exact visual midline of the
+/// top chrome strip (accounting for the inset margin above the terminal card).
+pub const TOPBAR_TEXT_NUDGE: f32 = 1.2;
 /// Motion, in milliseconds: Fluent's fast, normal and slow durations.
 pub const MOTION_FAST_MS: u64 = 83;
 pub const MOTION_NORMAL_MS: u64 = 167;
