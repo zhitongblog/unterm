@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.75.0 — 2026-11-30
+
+### Added & Redesigned
+
+- **Liquid Obsidian × SoloMD Warm Ember Orange Design System (`DESIGN.md`, `unterm-app`, `unterm-settings`, `web`).**
+  - **Real macOS Behind-Window Smoked-Glass Vibrancy (`unterm-app/src/window.rs`):** enabled native `NSVisualEffectView` (`NSVisualEffectMaterialHUDWindow` + `BehindWindow` + Metal `PostMultiplied` alpha) across the top bar, left sidebar, right Git dock, file tree, and 7pt inset margin, framing an independent rounded `#0E0E0C` floating obsidian terminal canvas with a 1px specular glass rim and SoloMD warm ember orange (`#FF9F40`) cursor.
+  - **High-Contrast Twin Glass Panes Brand Logo (`assets/icon/`, `unterm-app/src/brand.rs`, `unterm-settings`, `web`):** shipped the new warm-orange back pane + porcelain-white `>_` front pane icon across macOS `.icns`, Windows `.ico`, Linux `hicolor`, macOS menu bar tray template, Web Settings, and official website.
+  - **Refined Top Bar & Minimalist Sidebar (`unterm-app/src/window.rs`, `topbar.rs`, `ui_tokens.rs`):** added pixel-centered obsidian Dynamic Island title pill with glowing orange halo, removed boxy toolbar containers, moved `+` New Session cleanly into the `[Logo] UNTERM  +` sidebar header (right-click for Shell Selector), removed footer clutter and boxy `>_` icons on plain shell rows, and fixed Windows top-bar Dynamic Island overlap & split-pane inset edge clipping.
+  - **Unified Secondary Surfaces (`unterm-app/src/window.rs`, `unterm-settings`, `web`):** upgraded Shell Selector, Command Palette, Search Bar (`Cmd+F`), Mobile QR Modal, Web Settings (5-group nav + mini terminal theme preview cards), Mobile Pocket Cockpit, and the official `unterm.app` website to the Liquid Obsidian × SoloMD Warm Ember Orange aesthetic.
+
 ## v0.74.1 — 2026-11-29
 
 ### Fixed

@@ -34,19 +34,19 @@ const shot = (name: string) => ({
 const nativeThemes = [
   {
     id: "obsidian",
-    name: "Obsidian",
-    tag: isZhCN ? "默认深色 · 极光蓝焦点" : "Default Dark · Cyan Focus",
-    bg: "#0D1117",
-    chrome: "#131720",
-    paneBg: "#0D1117",
-    paneDim: "#0A0D13",
-    text: "#EEF2F8",
-    muted: "#8E9AAC",
-    accent: "#38BDF8",
-    amber: "#F0C46E",
+    name: "Liquid Obsidian",
+    tag: isZhCN ? "默认深色 · 烟熏黑曜石 × 暖橙焦点" : "Liquid Obsidian · Ember Orange Focus",
+    bg: "#0E0E0C",
+    chrome: "#1A1917",
+    paneBg: "#0E0E0C",
+    paneDim: "#0B0B09",
+    text: "#F4F1EA",
+    muted: "#A8A29E",
+    accent: "#FF9F40",
+    amber: "#FB923C",
     green: "#34D399",
     purple: "#C084FC",
-    border: "#262D3A",
+    border: "#2D2A26",
     isLight: false,
   },
   {
@@ -370,21 +370,21 @@ unterm-cli agent inbox`;
     <!-- Live Interactive Terminal Mockup -->
     <div id="live-theme-window"
          class="mt-8 rounded-2xl border shadow-2xl overflow-hidden transition-colors duration-300"
-         style="background:#0D1117; border-color:#262D3A;">
+         style="background:#0E0E0C; border-color:#2D2A26;">
       <!-- 36px Unified Top Bar -->
       <div id="lt-topbar" class="flex items-center justify-between px-4 py-2.5 border-b text-xs font-mono transition-colors duration-300"
-           style="background:#131720; border-color:#262D3A; color:#EEF2F8;">
+           style="background:#1A1917; border-color:#2D2A26; color:#F4F1EA;">
         <div class="flex items-center gap-3 overflow-x-auto">
           <div class="flex items-center gap-1.5 shrink-0">
             <span class="w-3 h-3 rounded-full bg-[#FF5F56]"></span>
             <span class="w-3 h-3 rounded-full bg-[#FFBD2E]"></span>
             <span class="w-3 h-3 rounded-full bg-[#27C93F]"></span>
           </div>
-          <div id="lt-active-tab" class="flex items-center gap-2 px-3 py-1 rounded-md border relative shrink-0"
-               style="background:#1D2431; border-color:#38BDF8;">
-            <span id="lt-tab-dot" class="w-2 h-2 rounded-full" style="background:#38BDF8;"></span>
+          <div id="lt-active-tab" class="flex items-center gap-2 px-3 py-1 rounded-full border relative shrink-0"
+               style="background:#141311; border-color:rgba(255,159,64,0.45);">
+            <span id="lt-tab-dot" class="w-2 h-2 rounded-full" style="background:#FF9F40; box-shadow:0 0 8px rgba(255,159,64,0.65);"></span>
             <span class="font-semibold">payments-api · rate-limit</span>
-            <span id="lt-tab-badge" class="px-1.5 py-0.5 rounded text-[10px]" style="background:rgba(56,189,248,0.18); color:#38BDF8;">2 panes</span>
+            <span id="lt-tab-badge" class="px-1.5 py-0.5 rounded text-[10px]" style="background:rgba(255,159,64,0.16); color:#FF9F40;">2 panes</span>
           </div>
           <div id="lt-inactive-tab" class="hidden sm:flex items-center gap-2 px-3 py-1 rounded-md opacity-70 shrink-0">
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
@@ -393,10 +393,10 @@ unterm-cli agent inbox`;
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <span id="lt-theme-tag" class="px-2.5 py-1 rounded border text-[11px]"
-                style="border-color:#262D3A; color:#8E9AAC;">
+                style="border-color:#2D2A26; color:#A8A29E;">
             {nativeThemes[0].tag}
           </span>
-          <span class="px-2.5 py-1 rounded bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px]">
+          <span class="px-2.5 py-1 rounded bg-[#ea580c]/15 border border-[#ff9f40]/40 text-[#ff9f40] text-[11px]">
             ⚡ 3 · ✋ 1
           </span>
         </div>
@@ -406,22 +406,22 @@ unterm-cli agent inbox`;
       <div class="grid md:grid-cols-[1.2fr_1fr] gap-3 p-3.5">
         <!-- Active Pane (Pane 1) -->
         <div id="lt-pane-active" class="rounded-xl p-4 relative transition-all duration-300"
-             style="background:#0D1117; border:2px solid #38BDF8; box-shadow: 0 0 24px -6px rgba(56,189,248,0.35);">
-          <div id="lt-pane-bar" class="absolute top-0 inset-x-6 h-1 rounded-b" style="background:#38BDF8;"></div>
-          <div class="flex items-center justify-between pb-3 mb-3 border-b" id="lt-pane1-hdr" style="border-color:#262D3A;">
-            <div class="flex items-center gap-2 text-xs font-mono font-semibold" id="lt-pane1-title" style="color:#EEF2F8;">
-              <span id="lt-sparkle" style="color:#38BDF8;">✦</span>
+             style="background:#0E0E0C; border:1.5px solid rgba(255,159,64,0.55); box-shadow: 0 0 28px -8px rgba(234,88,12,0.35);">
+          <div id="lt-pane-bar" class="absolute top-0 inset-x-6 h-1 rounded-b" style="background:#FF9F40;"></div>
+          <div class="flex items-center justify-between pb-3 mb-3 border-b" id="lt-pane1-hdr" style="border-color:#2D2A26;">
+            <div class="flex items-center gap-2 text-xs font-mono font-semibold" id="lt-pane1-title" style="color:#F4F1EA;">
+              <span id="lt-sparkle" style="color:#FF9F40;">✦</span>
               <span>Antigravity (agy) · ~/code/payments-api</span>
             </div>
             <span id="lt-active-pill" class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border"
-                  style="background:rgba(56,189,248,0.16); border-color:#38BDF8; color:#38BDF8;">
+                  style="background:rgba(255,159,64,0.14); border-color:rgba(255,159,64,0.5); color:#FF9F40;">
               ✦ ACTIVE · PANE 1
             </span>
           </div>
-          <pre class="text-xs sm:text-[13px] leading-relaxed font-mono overflow-x-auto" id="lt-code-1" style="color:#EEF2F8;"><code><span id="lt-c-accent" style="color:#38BDF8;font-weight:600;">* Antigravity v2.4</span> <span id="lt-c-muted" style="color:#8E9AAC;">· Governed MCP (mcp-trim: -30k tokens/req)</span>
-<span id="lt-c-amber" style="color:#F0C46E;font-weight:600;">&gt; add per-merchant token-bucket rate limiting to POST /v1/charge</span>
+          <pre class="text-xs sm:text-[13px] leading-relaxed font-mono overflow-x-auto" id="lt-code-1" style="color:#F4F1EA;"><code><span id="lt-c-accent" style="color:#FF9F40;font-weight:600;">* Antigravity v2.4</span> <span id="lt-c-muted" style="color:#A8A29E;">· Governed MCP (mcp-trim: -30k tokens/req)</span>
+<span id="lt-c-amber" style="color:#FB923C;font-weight:600;">&gt; add per-merchant token-bucket rate limiting to POST /v1/charge</span>
 
-<span style="color:#38BDF8;">●</span> Delegating burst e2e suite via <span id="lt-c-purple" style="color:#C084FC;font-weight:600;">agent_session.delegate</span>(agent="claude-code")
+<span style="color:#FF9F40;">●</span> Delegating burst e2e suite via <span id="lt-c-purple" style="color:#C084FC;font-weight:600;">agent_session.delegate</span>(agent="claude-code")
 <span id="lt-c-green" style="color:#34D399;font-weight:600;">● unterm.exec.wait</span> cargo nextest run -p payments-api rate_limit
   <span style="color:#34D399;font-weight:600;">PASS</span> [ 0.08s] payments::rate_limit::allows_burst_within_capacity
   <span style="color:#34D399;font-weight:600;">PASS</span> [ 0.11s] payments::rate_limit::rejects_101st_request_with_429
@@ -429,19 +429,19 @@ unterm-cli agent inbox`;
         </div>
 
         <!-- Inactive Dimmed Pane (Pane 2) -->
-        <div id="lt-pane-dim" class="rounded-xl p-4 border opacity-80 transition-all duration-300"
-             style="background:#0A0D13; border-color:#262D3A;">
-          <div class="flex items-center justify-between pb-3 mb-3 border-b" id="lt-pane2-hdr" style="border-color:#262D3A;">
-            <div class="flex items-center gap-2 text-xs font-mono" id="lt-pane2-title" style="color:#8E9AAC;">
+        <div id="lt-pane-dim" class="rounded-xl p-4 border opacity-85 transition-all duration-300"
+             style="background:#0B0B09; border-color:#2D2A26;">
+          <div class="flex items-center justify-between pb-3 mb-3 border-b" id="lt-pane2-hdr" style="border-color:#2D2A26;">
+            <div class="flex items-center gap-2 text-xs font-mono" id="lt-pane2-title" style="color:#A8A29E;">
               <span>●</span>
               <span>Claude Code · Delegated Subtask #1</span>
             </div>
             <span class="px-2 py-0.5 rounded text-[10px] font-mono border" id="lt-dim-pill"
-                  style="border-color:#262D3A; color:#8E9AAC;">
+                  style="border-color:#2D2A26; color:#A8A29E;">
               PANE 2 · WORKING
             </span>
           </div>
-          <pre class="text-xs sm:text-[13px] leading-relaxed font-mono overflow-x-auto" id="lt-code-2" style="color:#8E9AAC;"><code>Parent: agy (pane #1) · Autonomy: PauseOnDestructive
+          <pre class="text-xs sm:text-[13px] leading-relaxed font-mono overflow-x-auto" id="lt-code-2" style="color:#A8A29E;"><code>Parent: agy (pane #1) · Autonomy: PauseOnDestructive
 
 + async fn burst_120_charges_returns_429() &#123;
 +   let app = TestServer::spawn_with_limits(100).await;
@@ -455,19 +455,19 @@ unterm-cli agent inbox`;
 
       <!-- 26px Bottom Status Bar -->
       <div id="lt-statusbar" class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-t text-[11px] font-mono transition-colors duration-300"
-           style="background:#131720; border-color:#262D3A; color:#8E9AAC;">
+           style="background:#1A1917; border-color:#2D2A26; color:#A8A29E;">
         <div class="flex items-center gap-2">
           <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-          <span id="lt-sb-left" style="color:#EEF2F8;">MCP 165 tools · Core #98742</span>
+          <span id="lt-sb-left" style="color:#F4F1EA;">MCP 165 tools · Core #98742</span>
           <span>│</span>
-          <span id="lt-sb-agent" style="color:#38BDF8;">✦ agy · governed · mcp-trim (-30k tok)</span>
+          <span id="lt-sb-agent" style="color:#FF9F40;">✦ agy · governed · mcp-trim (-30k tok)</span>
         </div>
         <div class="flex items-center gap-3">
           <span>⎇ feat/rate-limit *2</span>
           <span>│</span>
           <span>⚡ 0.4ms input</span>
           <span>│</span>
-          <span id="lt-sb-theme" class="font-semibold" style="color:#38BDF8;">Obsidian</span>
+          <span id="lt-sb-theme" class="font-semibold" style="color:#FF9F40;">Liquid Obsidian</span>
         </div>
       </div>
     </div>
