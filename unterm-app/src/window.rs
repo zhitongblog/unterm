@@ -398,8 +398,50 @@ fn attach_backdrop(live: &mut Live, shared: &SharedGpu, format: wgpu::TextureFor
 
         let superview: *mut AnyObject = msg_send![ns_view, superview];
         if !superview.is_null() {
+            // Subclass NSVisualEffectView once so `hitTest:` always returns nil.
+            // Without this, AppKit reordering NSThemeFrame subviews during
+            // minimize/deminiaturize or Space switches can place the backdrop
+            // view ahead of winit's view and swallow every mouse click.
+            static BACKDROP_CLASS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+            let cls_ptr = *BACKDROP_CLASS.get_or_init(|| {
+                extern "C" fn hit_test_passthrough(
+                    _this: *mut AnyObject,
+                    _cmd: objc2::runtime::Sel,
+                    _point: objc2_foundation::NSPoint,
+                ) -> *mut AnyObject {
+                    std::ptr::null_mut()
+                }
+                let name = std::ffi::CString::new("UntermBackdropView").unwrap();
+                let existing = objc2::ffi::objc_getClass(name.as_ptr());
+                if !existing.is_null() {
+                    return existing as usize;
+                }
+                let super_cls = class!(NSVisualEffectView) as *const objc2::runtime::AnyClass
+                    as *mut objc2::ffi::objc_class;
+                let pair = objc2::ffi::objc_allocateClassPair(super_cls, name.as_ptr(), 0);
+                if pair.is_null() {
+                    return super_cls as usize;
+                }
+                let types = std::ffi::CString::new("@@:{CGPoint=dd}").unwrap();
+                let _ = objc2::ffi::class_addMethod(
+                    pair,
+                    objc2::sel!(hitTest:),
+                    std::mem::transmute::<
+                        extern "C" fn(
+                            *mut AnyObject,
+                            objc2::runtime::Sel,
+                            objc2_foundation::NSPoint,
+                        ) -> *mut AnyObject,
+                        unsafe extern "C-unwind" fn(),
+                    >(hit_test_passthrough),
+                    types.as_ptr(),
+                );
+                objc2::ffi::objc_registerClassPair(pair);
+                pair as usize
+            }) as *const objc2::runtime::AnyClass;
+
             let bounds: objc2_foundation::NSRect = msg_send![superview, bounds];
-            let effect_alloc: *mut AnyObject = msg_send![class!(NSVisualEffectView), alloc];
+            let effect_alloc: *mut AnyObject = msg_send![cls_ptr, alloc];
             let effect: *mut AnyObject = msg_send![effect_alloc, initWithFrame: bounds];
             if !effect.is_null() {
                 // NSViewWidthSizable (2) | NSViewHeightSizable (16) = 18
@@ -1847,15 +1889,17 @@ impl App {
     fn start(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<Live> {
         crate::startup_trace::mark("window.start");
         let metrics = self.window.font.metrics();
-        let initial_width = metrics.width * self.initial_cols as f32
+        let initial_width = (metrics.width * self.initial_cols as f32
             + crate::sidebar::adaptive_default_width(1) * self.chrome_pt()
             + self.terminal_padding_left()
-            + self.terminal_padding_right();
-        let initial_height = self.top_bar_height()
+            + self.terminal_padding_right())
+        .max(1120.0);
+        let initial_height = (self.top_bar_height()
             + self.terminal_padding_top()
             + metrics.height * self.initial_rows as f32
             + self.status_bar_height()
-            + self.terminal_padding_bottom();
+            + self.terminal_padding_bottom())
+        .max(700.0);
         // The taskbar and Alt-Tab read this at runtime; Explorer reads the
         // resource the build script embeds. Both, so the logo is there
         // whichever way Windows asks for it.
@@ -1877,7 +1921,8 @@ impl App {
             // The custom chrome is the default; `window.decorations = true`
             // asks for the system's frame back and is finally listened to.
             .with_decorations(self.system_decorations)
-            .with_inner_size(winit::dpi::LogicalSize::new(initial_width, initial_height));
+            .with_inner_size(winit::dpi::LogicalSize::new(initial_width, initial_height))
+            .with_min_inner_size(winit::dpi::LogicalSize::new(560.0, 360.0));
         // On macOS the custom chrome keeps the native frame: an invisible
         // title bar over our own bar, so the traffic lights, the shadow and
         // the rounded corners are the system's -- the way 0.57.4 integrated,
@@ -1893,8 +1938,10 @@ impl App {
                 .with_title_hidden(true);
         }
         if let Some(saved) = &self.restore {
-            attributes = attributes
-                .with_inner_size(winit::dpi::PhysicalSize::new(saved.width, saved.height));
+            if saved.width >= 560 && saved.height >= 360 {
+                attributes = attributes
+                    .with_inner_size(winit::dpi::PhysicalSize::new(saved.width, saved.height));
+            }
             if saved.maximized {
                 if let Some((left, top, width, height)) = unterm_services::work_area() {
                     let restore_w = if saved.width > 0 && saved.width < width {
@@ -17875,6 +17922,46 @@ impl ApplicationHandler for App {
 
             WindowEvent::Focused(focused) => {
                 self.window.focused = focused;
+                if !focused {
+                    // Clear any in-flight pointer drag, menu modal, or held
+                    // modifier when focus leaves (e.g. clicking Minimize or
+                    // Cmd+M) so restoring the window never wakes up with
+                    // stuck drags/modifiers that swallow subsequent clicks.
+                    self.window.held_mouse_button = None;
+                    self.window.dragging_tab = None;
+                    self.window.dragging_scrollbar = false;
+                    self.window.dragging_sidebar_width = false;
+                    self.window.drag = None;
+                    self.window.swallow_left_after_secondary = false;
+                    self.window.quick_menu = None;
+                    self.window.shift_held = false;
+                    self.window.ctrl_held = false;
+                    self.window.alt_held = false;
+                    self.window.super_held = false;
+                } else {
+                    // Restoring from minimize may deliver Focused(true) before
+                    // Occluded(false) or after a skipped Resized; ensure the
+                    // window is marked visible and its swapchain matches the
+                    // real inner size.
+                    self.window.occluded = false;
+                    let mut size_changed = false;
+                    if let Some(live) = self.window.state.as_mut() {
+                        let actual = live.window.inner_size();
+                        if is_drawable_size(actual.width, actual.height)
+                            && actual.width >= 200
+                            && actual.height >= 80
+                            && (actual.width != live.width || actual.height != live.height)
+                        {
+                            live.width = actual.width;
+                            live.height = actual.height;
+                            live.configure(live.renderer.format());
+                            size_changed = true;
+                        }
+                    }
+                    if size_changed {
+                        self.resize_panes();
+                    }
+                }
                 if focused
                     && self.capture_started_at.map_or(true, |started| {
                         started.elapsed() > std::time::Duration::from_millis(1200)
@@ -17954,16 +18041,11 @@ impl ApplicationHandler for App {
                     return;
                 }
                 // On Windows, minimizing/restoring can report an iconic
-                // titlebar size (~160x28) rather than (0, 0). Ignore it so we
-                // don't crush ConPTY down to ~7 columns and corrupt the prompt.
-                if size.width < 200
-                    || size.height < 80
-                    || self
-                        .window
-                        .state
-                        .as_ref()
-                        .is_some_and(|live| live.window.is_minimized() == Some(true))
-                {
+                // titlebar size (~160x28) rather than (0, 0). Ignore iconic
+                // sizes so we don't crush ConPTY down to ~7 columns, while
+                // still accepting valid >= 200x80 restore sizes even if
+                // `is_minimized()` hasn't flipped yet on the restore frame.
+                if size.width < 200 || size.height < 80 {
                     return;
                 }
                 if let Some(live) = self.window.state.as_mut() {
