@@ -36,11 +36,11 @@ REPORTS_DIR = STATE_DIR / "reports"
 DRAFTS_DIR = STATE_DIR / "drafts"
 LAUNCHD_LABEL = "app.unterm.github-lead-watch"
 # Anti-bot / account-reputation guardrails:
-# - At most 2 GitHub comments per calendar day
-# - At least 4 hours between any two comments
+# - At most 3 GitHub comments per calendar day (spread across different repos)
+# - At least 3 hours between any two comments
 # - At most 1 comment per target repository every 7 days
-MAX_DAILY_REPLIES = 2
-MIN_GAP_HOURS = 4.0
+MAX_DAILY_REPLIES = 3
+MIN_GAP_HOURS = 3.0
 REPO_COOLDOWN_DAYS = 7.0
 MAX_PREFILL_PER_RUN = 2
 
