@@ -44,44 +44,59 @@ MIN_GAP_HOURS = 4.0
 REPO_COOLDOWN_DAYS = 7.0
 MAX_PREFILL_PER_RUN = 2
 
-# High-intent queries targeting real developer pain points that Unterm solves.
+# Hard blocklist of competing terminal emulators / multiplexers:
+# Never monitor for promo replies, never prefill, and hard-refuse `--post`
+# to avoid spamming peer projects or triggering complaints.
+BLOCKED_COMPETITOR_REPOS: set[str] = {
+    "ghostty-org/ghostty",
+    "warpdotdev/warp",
+    "wez/wezterm",
+    "wezterm/wezterm",
+    "alacritty/alacritty",
+    "kovidgoyal/kitty",
+    "microsoft/terminal",
+    "wavetermdev/waveterm",
+    "zellij-org/zellij",
+    "tmux/tmux",
+    "gnachman/iterm2",
+    "raphamorim/rio",
+    "eugeny/tabby",
+    "vercel/hyper",
+}
+
+# High-intent queries targeting COMPLEMENTARY AI Coding CLI & MCP ecosystems
+# (never competing terminal emulators).
 # Each tuple: (category, label, github_search_query, base_weight)
 SEARCH_QUERIES: list[tuple[str, str, str, int]] = [
     (
-        "pain-windows",
-        "Claude Code on Windows / terminal issues",
-        'repo:anthropics/claude-code is:issue is:open (windows OR terminal OR "multiple sessions" OR notification OR tmux) sort:updated-desc',
+        "ai-claude-code",
+        "Claude Code Windows / terminal / multi-session pain points",
+        'repo:anthropics/claude-code is:issue is:open (windows OR terminal OR "multiple sessions" OR notification OR scroll) sort:updated-desc',
         30,
     ),
     (
-        "pain-codex",
-        "Codex CLI terminal / Windows / multi-pane",
-        'repo:openai/codex is:issue is:open (windows OR terminal OR tui OR scroll OR tmux) sort:updated-desc',
-        25,
+        "ai-codex",
+        "Codex CLI Windows / terminal / multi-pane pain points",
+        'repo:openai/codex is:issue is:open (windows OR terminal OR tui OR scroll OR mobile) sort:updated-desc',
+        26,
     ),
     (
-        "pain-ghostty",
-        "Ghostty Windows demand",
-        'repo:ghostty-org/ghostty is:issue is:open windows sort:reactions-+1-desc',
-        28,
-    ),
-    (
-        "pain-warp",
-        "Warp login / pricing / local alternative",
-        'repo:warpdotdev/Warp is:issue is:open (login OR offline OR local OR "open source" OR pricing) sort:updated-desc',
+        "ai-gemini",
+        "Gemini CLI terminal / Windows / MCP",
+        'repo:google-gemini/gemini-cli is:issue is:open (windows OR terminal OR mcp) sort:updated-desc',
         22,
     ),
     (
-        "pain-gemini",
-        "Gemini CLI terminal / Windows / MCP",
-        'repo:google-gemini/gemini-cli is:issue is:open (windows OR terminal OR mcp) sort:updated-desc',
+        "ecosystem-mcp",
+        "MCP ecosystem & client integration discussions",
+        'org:modelcontextprotocol is:issue is:open (terminal OR desktop OR client OR local) sort:updated-desc',
         20,
     ),
     (
         "ecosystem-awesome",
-        "Awesome Claude Code / MCP lists (submission targets)",
+        "Awesome Claude Code / MCP lists (PR submission targets)",
         '("awesome-claude-code" OR "awesome-mcp-clients" OR "awesome-mcp-servers") in:name,description stars:>200 sort:updated-desc',
-        18,
+        20,
     ),
     (
         "mention-unterm",
@@ -177,6 +192,8 @@ def fetch_leads(per_query: int = 8) -> list[dict]:
         for item in data.get("items", []):
             url = item.get("html_url", "")
             if not url or url in seen_urls:
+                continue
+            if _repo_from_issue_url(url) in BLOCKED_COMPETITOR_REPOS:
                 continue
             seen_urls.add(url)
             if is_repo_search:
@@ -319,6 +336,9 @@ def prefill_in_unzoo(items: list[dict]) -> list[str]:
         if item.get("kind") != "issue":
             continue
         url = item["url"]
+        if _repo_from_issue_url(url) in BLOCKED_COMPETITOR_REPOS:
+            print(f"[skip] Refusing to prefill competing terminal repo: {url}", file=sys.stderr)
+            continue
         draft = draft_reply(item)
         proc = subprocess.run(
             [UNZOO_BIN, "tab", "new", "--url", url],
@@ -369,6 +389,11 @@ def post_reply_explicit(url: str, state: dict, custom_body: str | None = None) -
     now = dt.datetime.now(dt.timezone.utc)
     today = dt.datetime.now().strftime("%Y-%m-%d")
     target_repo = _repo_from_issue_url(url)
+    if target_repo in BLOCKED_COMPETITOR_REPOS:
+        raise SystemExit(
+            f"Refusing to comment in competing terminal repo '{target_repo}' "
+            "(blocked by BLOCKED_COMPETITOR_REPOS policy)."
+        )
 
     today_count = 0
     for prev_url, meta in replied.items():
