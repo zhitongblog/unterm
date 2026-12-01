@@ -35,7 +35,14 @@ STATE_FILE = STATE_DIR / "state.json"
 REPORTS_DIR = STATE_DIR / "reports"
 DRAFTS_DIR = STATE_DIR / "drafts"
 LAUNCHD_LABEL = "app.unterm.github-lead-watch"
-MAX_DAILY_REPLIES = 3
+# Anti-bot / account-reputation guardrails:
+# - At most 2 GitHub comments per calendar day
+# - At least 4 hours between any two comments
+# - At most 1 comment per target repository every 7 days
+MAX_DAILY_REPLIES = 2
+MIN_GAP_HOURS = 4.0
+REPO_COOLDOWN_DAYS = 7.0
+MAX_PREFILL_PER_RUN = 2
 
 # High-intent queries targeting real developer pain points that Unterm solves.
 # Each tuple: (category, label, github_search_query, base_weight)
@@ -300,12 +307,15 @@ def draft_reply(item: dict) -> str:
 
 
 def prefill_in_unzoo(items: list[dict]) -> list[str]:
-    """Open each issue in Unzoo lixd220 profile and prefill the GitHub comment box
-    (human-in-the-loop: never auto-submits so the user reviews & clicks Comment)."""
+    """Open at most MAX_PREFILL_PER_RUN issues in Unzoo lixd220 profile with
+    natural spacing and prefill the GitHub comment box (human-in-the-loop)."""
     if not items or not ensure_unzoo_profile():
         return []
+    import random
+    import time
+
     prefilled: list[str] = []
-    for item in items:
+    for item in items[:MAX_PREFILL_PER_RUN]:
         if item.get("kind") != "issue":
             continue
         url = item["url"]
@@ -318,9 +328,7 @@ def prefill_in_unzoo(items: list[dict]) -> list[str]:
         )
         if proc.returncode != 0:
             continue
-        import time
-
-        time.sleep(3.0)
+        time.sleep(random.uniform(2.8, 4.6))
         js = (
             "(() => {"
             f"const draft = {json.dumps(draft)};"
@@ -346,19 +354,51 @@ def prefill_in_unzoo(items: list[dict]) -> list[str]:
     return prefilled
 
 
+def _repo_from_issue_url(url: str) -> str:
+    parts = urllib.parse.urlparse(url).path.strip("/").split("/")
+    return f"{parts[0]}/{parts[1]}".lower() if len(parts) >= 2 else ""
+
+
 def post_reply_explicit(url: str, state: dict, custom_body: str | None = None) -> None:
     """Explicitly post a single reviewed reply via `gh issue comment` with strict
-    deduplication and daily safety cap (never invoked by scheduled cron)."""
+    anti-bot guardrails: no duplicates, max 2/day, min 4h gap, max 1/repo/7d."""
     replied: dict = state.setdefault("replied", {})
     if url in replied:
         raise SystemExit(f"Already replied to {url} at {replied[url]['at']}; refusing duplicate.")
+
+    now = dt.datetime.now(dt.timezone.utc)
     today = dt.datetime.now().strftime("%Y-%m-%d")
-    today_count = sum(1 for v in replied.values() if str(v.get("at", "")).startswith(today))
+    target_repo = _repo_from_issue_url(url)
+
+    today_count = 0
+    for prev_url, meta in replied.items():
+        at_str = str(meta.get("at", ""))
+        if at_str.startswith(today):
+            today_count += 1
+        try:
+            prev_dt = dt.datetime.fromisoformat(at_str.replace("Z", "+00:00"))
+        except Exception:
+            continue
+        gap_hours = (now - prev_dt).total_seconds() / 3600.0
+        if gap_hours < MIN_GAP_HOURS:
+            wait_min = int((MIN_GAP_HOURS - gap_hours) * 60) + 1
+            raise SystemExit(
+                f"Cooldown active: last reply was {gap_hours:.1f}h ago "
+                f"(min gap {MIN_GAP_HOURS:.0f}h). Wait ~{wait_min} min to avoid bot detection."
+            )
+        prev_repo = (meta.get("repo") or _repo_from_issue_url(prev_url)).lower()
+        if target_repo and prev_repo == target_repo and (gap_hours / 24.0) < REPO_COOLDOWN_DAYS:
+            raise SystemExit(
+                f"Repo cooldown active for {target_repo}: replied {gap_hours / 24.0:.1f}d ago "
+                f"(limit: 1 reply per repo every {REPO_COOLDOWN_DAYS:.0f} days)."
+            )
+
     if today_count >= MAX_DAILY_REPLIES:
         raise SystemExit(
             f"Daily safety limit reached ({today_count}/{MAX_DAILY_REPLIES} replies today). "
             "Wait until tomorrow to protect your GitHub account reputation."
         )
+
     seen_item = state.get("seen", {}).get(url, {"url": url, "title": "", "category": ""})
     body = custom_body or draft_reply(seen_item)
     proc = subprocess.run(
@@ -370,11 +410,12 @@ def post_reply_explicit(url: str, state: dict, custom_body: str | None = None) -
     if proc.returncode != 0:
         raise SystemExit(f"gh issue comment failed: {proc.stderr.strip()}")
     replied[url] = {
-        "at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "repo": target_repo,
         "body": body,
     }
     save_state(state)
-    print(f"Posted reply to {url} ({today_count + 1}/{MAX_DAILY_REPLIES} today).")
+    print(f"Posted reply to {url} ({today_count + 1}/{MAX_DAILY_REPLIES} today, repo={target_repo}).")
 
 
 def write_drafts(leads: list[dict]) -> Path:
