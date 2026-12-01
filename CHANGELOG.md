@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.75.1 — 2026-12-01
+
+### Fixed
+
+- **Unclickable Window After Minimize/Restore (`unterm-app/src/window.rs`).**
+  - Subclassed macOS `NSVisualEffectView` (`UntermBackdropView`) with a `hitTest:` override returning `nil` so AppKit subview reordering on minimize/deminiaturize or Space switches can never intercept mouse clicks.
+  - Reset stale pointer drags, held mouse buttons, quick menus, and modifier keys on `WindowEvent::Focused(false)`, and cleared `occluded` + synced swapchain size to `inner_size()` on `WindowEvent::Focused(true)`.
+  - Accepted valid `>= 200×80` `WindowEvent::Resized` restore events on Windows even if `is_minimized()` lags by a frame.
+- **Comfortable Default & Minimum Window Size (`unterm-app/src/window.rs`).**
+  - Raised default initial window floor to `1120 × 700` logical pixels, added `with_min_inner_size(560 × 360)`, and ignored corrupted `< 560 × 360` saved restore geometries.
+
 ## v0.75.0 — 2026-11-30
 
 ### Added & Redesigned
