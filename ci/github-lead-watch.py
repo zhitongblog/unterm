@@ -23,6 +23,7 @@ import datetime as dt
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import urllib.parse
@@ -129,9 +130,30 @@ HIGH_SIGNAL_KEYWORDS = [
 ]
 
 
+def _gh_env() -> dict[str, str]:
+    """Return subprocess env for `gh`, falling back to direct connection if proxy is down."""
+    env = os.environ.copy()
+    proxy_keys = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
+    proxy_url = next((env[k] for k in proxy_keys if env.get(k)), "")
+    if not proxy_url:
+        return env
+    parsed = urllib.parse.urlparse(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
+    host, port = parsed.hostname, parsed.port
+    if host and port:
+        try:
+            with socket.create_connection((host, port), timeout=0.5):
+                return env
+        except OSError:
+            for k in proxy_keys:
+                env.pop(k, None)
+            env["NO_PROXY"] = "*"
+            env["no_proxy"] = "*"
+    return env
+
+
 def gh_json(endpoint: str) -> dict:
     cmd = ["gh", "api", endpoint]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=_gh_env())
     if proc.returncode != 0:
         raise RuntimeError(f"gh api failed ({endpoint}): {proc.stderr.strip()}")
     return json.loads(proc.stdout)

@@ -217,11 +217,14 @@ fn protect_this_process() {
         1 // TRUE: handled here, do not run the default handler.
     }
 
-    static INSTALLED: std::sync::Once = std::sync::Once::new();
-    // SAFETY: a plain function pointer, registered once for the process.
-    INSTALLED.call_once(|| unsafe {
+    // SAFETY: a plain function pointer. Re-register after `AttachConsole`
+    // because `FreeConsole` + `AttachConsole` can reset the process control
+    // handler list on Windows. Removing any prior entry first avoids duplicate
+    // registrations without leaving a window after `GenerateConsoleCtrlEvent`.
+    unsafe {
+        SetConsoleCtrlHandler(Some(swallow), 0);
         SetConsoleCtrlHandler(Some(swallow), 1);
-    });
+    }
 }
 
 /// Raise a real interrupt for the process group rooted at `pid`.
@@ -280,8 +283,6 @@ fn interrupt_here(pid: u32) -> anyhow::Result<Interrupt> {
     static ATTACHING: Mutex<()> = Mutex::new(());
     let _guard = ATTACHING.lock().unwrap_or_else(|err| err.into_inner());
 
-    protect_this_process();
-
     // SAFETY: each call is checked, and the console is freed on every path
     // out -- including the failure paths, which is the whole reason this is
     // not written as a chain of `?`.
@@ -296,6 +297,10 @@ fn interrupt_here(pid: u32) -> anyhow::Result<Interrupt> {
                 "could not attach to the console of process {pid}: {code}"
             ));
         }
+
+        // Install after attaching to the target console so the handler is
+        // guaranteed active for the `GenerateConsoleCtrlEvent` below.
+        protect_this_process();
 
         // Ctrl+C only. Ctrl+Break reaches processes that have masked Ctrl+C,
         // which sounds like an improvement until you watch it travel further
