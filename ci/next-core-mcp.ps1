@@ -84,11 +84,11 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "MCP host tests failed:`n$($hostRun -join "`n")"
     }
-    if (-not @($hostRun | Where-Object { $_ -match "test result: ok\..*4 passed" })) {
-        throw "MCP host test run did not report 4 passed tests"
+    if (-not @($hostRun | Where-Object { $_ -match "test result: ok\..*5 passed" })) {
+        throw "MCP host test run did not report 5 passed tests"
     }
 
-    Write-Host "next-core MCP contract tests ok: required=$($RequiredTests.Count) module_tests=50 host_tests=4"
+    Write-Host "next-core MCP contract tests ok: required=$($RequiredTests.Count) module_tests=50 host_tests=5"
 } finally {
     Pop-Location
 }

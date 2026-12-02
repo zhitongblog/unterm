@@ -417,7 +417,7 @@ fn attach_backdrop(live: &mut Live, shared: &SharedGpu, format: wgpu::TextureFor
                     return existing as usize;
                 }
                 let super_cls = class!(NSVisualEffectView) as *const objc2::runtime::AnyClass
-                    as *mut objc2::ffi::objc_class;
+                    as *mut objc2::runtime::AnyClass;
                 let pair = objc2::ffi::objc_allocateClassPair(super_cls, name.as_ptr(), 0);
                 if pair.is_null() {
                     return super_cls as usize;

@@ -236,7 +236,7 @@ $Suites = @(
         Package = "unterm-render"
         Filter = "quads::tests::"
         # 11 since faint (SGR 2) is drawn dimmer instead of at full strength.
-        ExpectedCount = 11
+        ExpectedCount = 16
         RequiredTests = @(
             "quads::tests::faint_text_is_dimmer_and_hidden_text_is_invisible",
             "quads::tests::a_glyph_sits_on_the_baseline_by_its_bearings",
@@ -289,7 +289,7 @@ $Suites = @(
         Package = "unterm-app"
         Filter = "terminal::tests::"
         # 21 since inline pictures: where one lands, cut at the pane's edges.
-        ExpectedCount = 21
+        ExpectedCount = 22
         RequiredTests = @(
             "terminal::tests::a_picture_lands_on_its_cells",
             "terminal::tests::a_picture_that_began_above_the_viewport_shows_its_lower_part",
@@ -395,7 +395,7 @@ $Suites = @(
         Name = "app search"
         Package = "unterm-app"
         Filter = "search::tests::"
-        ExpectedCount = 17
+        ExpectedCount = 18
         RequiredTests = @(
             "search::tests::stepping_past_the_last_match_wraps_to_the_first",
             "search::tests::stepping_with_no_matches_answers_rather_than_dividing_by_zero",
@@ -622,7 +622,7 @@ $Suites = @(
         Name = "font shape"
         Package = "unterm-app"
         Filter = "terminal::shape_tests::"
-        ExpectedCount = 4
+        ExpectedCount = 6
         RequiredTests = @(
             "terminal::shape_tests::the_default_shape_changes_nothing",
             "terminal::shape_tests::line_height_opens_the_rows_without_widening_them",
@@ -765,7 +765,7 @@ $Suites = @(
         Name = "agent badges"
         Package = "unterm-app"
         Filter = "badge"
-        ExpectedCount = 6
+        ExpectedCount = 9
         RequiredTests = @(
             "cockpit::badge_tests::every_state_that_means_something_has_a_badge",
             "cockpit::badge_tests::an_idle_pane_is_not_marked",
@@ -1105,7 +1105,7 @@ $Suites = @(
         Name = "app links"
         Package = "unterm-app"
         Filter = "links::tests::"
-        ExpectedCount = 21
+        ExpectedCount = 22
         RequiredTests = @(
             "links::tests::a_printed_url_is_a_link",
             "links::tests::a_marked_link_wins_over_the_text_that_looks_like_one",
@@ -1134,7 +1134,7 @@ $Suites = @(
         Name = "app cursor inversion"
         Package = "unterm-app"
         Filter = "terminal::cursor_inversion_tests::"
-        ExpectedCount = 1
+        ExpectedCount = 4
         RequiredTests = @(
             "terminal::cursor_inversion_tests::the_cursor_inverts_its_own_cell_and_no_other"
         )
@@ -1146,7 +1146,7 @@ $Suites = @(
         Name = "app text shaping"
         Package = "unterm-app"
         Filter = "shape::tests::"
-        ExpectedCount = 9
+        ExpectedCount = 12
         RequiredTests = @(
             "shape::tests::a_font_change_ends_a_run",
             "shape::tests::a_colour_change_ends_a_run",
@@ -1187,7 +1187,7 @@ $Suites = @(
         Name = "app input method"
         Package = "unterm-app"
         Filter = "ime::tests::"
-        ExpectedCount = 8
+        ExpectedCount = 9
         RequiredTests = @(
             "ime::tests::a_chinese_character_is_two_columns_wide",
             "ime::tests::the_caret_is_measured_in_columns_not_bytes",
@@ -1214,7 +1214,7 @@ $Suites = @(
         Name = "app confirmation banner"
         Package = "unterm-app"
         Filter = "confirm::tests::"
-        ExpectedCount = 11
+        ExpectedCount = 12
         RequiredTests = @(
             "confirm::tests::the_banner_says_who_is_asking_and_for_what",
             "confirm::tests::every_option_is_offered",
@@ -1228,7 +1228,7 @@ $Suites = @(
         Name = "selection input"
         Package = "unterm-app"
         Filter = "select::tests::"
-        ExpectedCount = 8
+        ExpectedCount = 15
         RequiredTests = @(
             "select::tests::a_pixel_lands_in_the_cell_that_contains_it",
             "select::tests::the_row_is_measured_from_the_top_of_the_scrollback",
@@ -1592,7 +1592,7 @@ $Suites = @(
         Name = "palette typing"
         Package = "unterm-app"
         Filter = "palette::typing_tests::"
-        ExpectedCount = 4
+        ExpectedCount = 6
         RequiredTests = @(
             "palette::typing_tests::a_space_is_typed_rather_than_swallowed",
             "palette::typing_tests::control_space_is_not_a_space",
@@ -1608,7 +1608,7 @@ $Suites = @(
         Name = "file tree"
         Package = "unterm-app"
         Filter = "tree::tests::"
-        ExpectedCount = 15
+        ExpectedCount = 18
         RequiredTests = @(
             "tree::tests::directories_come_first_and_dotfiles_come_last",
             "tree::tests::the_machines_own_directories_are_dimmed_only_at_the_root",
@@ -1692,7 +1692,7 @@ $Suites = @(
         Name = "chrome tokens"
         Package = "unterm-app"
         Filter = "ui_tokens::tests::"
-        ExpectedCount = 2
+        ExpectedCount = 3
         RequiredTests = @(
             "ui_tokens::tests::chrome_density_scale_is_ordered",
             "ui_tokens::tests::sidebar_defaults_respect_minimums_and_window_budget"
