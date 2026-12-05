@@ -31,6 +31,7 @@ Dedicated agent guides:
 
 ## Recent releases
 
+- **v0.75.2 (2026-12-05):** completes `setup-ai` auto-registration in Core mode with canonical path change syncing and offline manifest detection, fixes Windows console `Ctrl+C` handler re-registration order after `AttachConsole`, and updates macOS CI runners & build hygiene.
 - **v0.75.1 (2026-12-01):** fixes unclickable window after minimize/restore on macOS and Windows (hit-test passthrough `UntermBackdropView`, focus/drag/modifier reset, restore swapchain sync) and raises default initial window size to `1120×700` with `560×360` minimum bounds.
 - **v0.75.0 (2026-11-30):** ships the complete Liquid Obsidian × SoloMD Warm Ember Orange UI redesign with real macOS behind-window smoked-glass vibrancy (`NSVisualEffectView`), floating rounded `#0E0E0C` terminal cards, high-contrast Twin Glass Panes brand logo across all platforms, unified smoked-glass modals/search bar/Web Settings/Mobile Cockpit, Windows Dynamic Island & split-pane fixes, and redesigned `unterm.app` website.
 - **v0.74.1 (2026-11-29):** fixes Windows Settings opening Web Settings reliably via native Win32 `ShellExecuteW` + in-process port resolution and on-demand HTTP server fallback; fixes Pocket Unterm mobile terminal screen sync by parsing `screen.text`'s `lines` payload, preserving `pane_id === 0`, and updating `#termScreenPre` in place without interrupting mobile input.

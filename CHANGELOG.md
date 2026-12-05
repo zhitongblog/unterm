@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.75.2 — 2026-12-05
+
+### Fixed
+
+- **AI Agent Auto-Registration in Core Mode & Path Sync (`unterm-mcp`, `unterm-cli`).**
+  - Completed `setup-ai` automatic registration when running in standalone/Core mode, synced `unterm-cli` path changes across installations by canonicalizing executables and stripping Windows `\\?\` verbatim prefixes, and switched non-`--install` `setup-ai` runs to offline manifest detection to eliminate multi-second network waits.
+  - Updated Cockpit hooks and stamp comparison so moving or reinstalling `Unterm.app` automatically re-wires agent MCP configs.
+- **Windows Console `Ctrl+C` Protection Order (`unterm-services/src/interrupt.rs`).**
+  - Re-registered the `SetConsoleCtrlHandler` swallow handler after `AttachConsole` so `FreeConsole` + `AttachConsole` cannot reset handler protection before `GenerateConsoleCtrlEvent`.
+- **CI & macOS Build Hygiene (`unterm-app`, `.github/workflows/ci.yml`, `ci/`).**
+  - Switched retired `macos-14` runner to `macos-latest`, synchronized next-core gate test counts, and removed macOS `objc_class` deprecation warnings.
+
 ## v0.75.1 — 2026-12-01
 
 ### Fixed
