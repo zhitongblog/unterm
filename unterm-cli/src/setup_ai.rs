@@ -286,7 +286,17 @@ pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
         )
     };
 
-    let manifest_set = unterm_agents::fetch_manifests().ok();
+    // Only fetch remote manifests when `--install` is requested; normal
+    // `setup-ai` (including GUI/Core first-run auto-registration and
+    // `--dry-run`) only needs the local/baked manifest list to detect
+    // installed binaries, avoiding a multi-second synchronous network wait.
+    let manifest_set = if cmd.remove {
+        None
+    } else if cmd.install {
+        unterm_agents::fetch_manifests().ok()
+    } else {
+        unterm_agents::fetch_manifests_offline().ok()
+    };
     let mut reports = Vec::new();
     for c in clients() {
         if let Some(f) = &filter {
@@ -366,7 +376,7 @@ pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
             // user hasn't installed one yet) or any write failed, leave the
             // stamp absent so the GUI re-runs us next launch — an agent
             // installed later in this same version still gets picked up.
-            write_stamp();
+            write_stamp(&cli);
         }
     }
 
@@ -391,13 +401,32 @@ pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
     Ok(())
 }
 /// Absolute path to this `unterm-cli` binary, for embedding in agent configs.
-/// `current_exe()` IS the unterm-cli path (we're running it). Falls back to a
+/// `current_exe()` IS the unterm-cli path (we're running it). Canonicalize so
+/// symlinked invocations (e.g. `~/.local/bin/unterm-cli`) resolve to the real
+/// install path and match the stamp format used by `unterm-mcp`. Falls back to
 /// bare `unterm-cli` (resolved via PATH) only if the exe can't be resolved.
 fn unterm_cli_path() -> String {
     std::env::current_exe()
         .ok()
+        .map(|p| {
+            let resolved = std::fs::canonicalize(&p).unwrap_or(p);
+            strip_verbatim_prefix(&resolved)
+        })
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or_else(|| "unterm-cli".to_string())
+}
+
+/// Strip Windows' `\\?\` extended-length prefix returned by `canonicalize()`,
+/// which breaks Git Bash hooks and many Node/Electron MCP clients.
+fn strip_verbatim_prefix(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
 }
 
 /// The stamp is Unterm's own state, not part of any agent's config tree, so
@@ -407,21 +436,20 @@ fn stamp_path() -> Option<PathBuf> {
     unterm_protocol::state_path("setup-ai.stamp")
 }
 
-fn write_stamp() {
+fn write_stamp(cli: &str) {
     let Some(path) = stamp_path() else {
         return;
     };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // The GUI gates first-run on its OWN crate version and tells us which value
-    // to stamp via UNTERM_SETUP_AI_STAMP, so the gate stays self-consistent
-    // even if the GUI (`unterm`) and CLI (`unterm-cli`) crate versions ever
-    // diverge. A manual `unterm-cli setup-ai` falls back to this binary's
-    // version.
-    let version = std::env::var("UNTERM_SETUP_AI_STAMP")
-        .unwrap_or_else(|_| env!("CARGO_PKG_VERSION").to_string());
-    let _ = std::fs::write(path, version);
+    // The GUI/Core gates first-run on its OWN crate version + resolved CLI
+    // path and passes that value via UNTERM_SETUP_AI_STAMP, so the gate stays
+    // self-consistent even if crate versions diverge. A manual `unterm-cli
+    // setup-ai` writes the same `<version>\n<cli_path>` shape.
+    let stamp = std::env::var("UNTERM_SETUP_AI_STAMP")
+        .unwrap_or_else(|_| format!("{}\n{}", env!("CARGO_PKG_VERSION"), cli));
+    let _ = std::fs::write(path, stamp);
 }
 
 // ---------------------------------------------------------------------------

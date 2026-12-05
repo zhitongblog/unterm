@@ -85,13 +85,13 @@ pub fn start_mcp_server_with_version(product_version: &str) -> (u16, String) {
     (port, token)
 }
 
-/// Once per version, spawn `unterm-cli setup-ai` to auto-register Unterm with
-/// the AI agents installed on this machine. Runs on a detached thread so the
-/// stamp read + process spawn never touch the window-display startup path.
+/// Once per version + install path, spawn `unterm-cli setup-ai` to auto-register
+/// Unterm with the AI agents installed on this machine. Runs on a detached thread
+/// so the stamp read + process spawn never touch the window-display startup path.
 /// Gated by `~/.unterm/setup-ai.stamp` (written by setup-ai on a clean run) so
 /// a steady-state launch does nothing. Entirely best-effort: any failure is
 /// logged and ignored — discovery is a convenience, never a reason to block.
-fn maybe_register_ai_agents() {
+pub fn maybe_register_ai_agents() {
     if !registers_itself(&unterm_protocol::product_name()) {
         log::info!("setup-ai: skipped; the host application connects AI clients itself");
         return;
@@ -103,30 +103,54 @@ fn maybe_register_ai_agents() {
         .name("setup-ai-register".into())
         .spawn(move || {
             let current = unterm_protocol::PRODUCT_VERSION;
-            if std::fs::read_to_string(&stamp)
-                .map(|s| s.trim() == current)
-                .unwrap_or(false)
-            {
-                return; // already registered for this version
-            }
 
-            // The CLI bridge ships as a sibling of this GUI binary (same
+            // The CLI bridge ships as a sibling of this GUI/Core binary (same
             // pattern as the Web Settings "copy launch command" path).
             // EXE_SUFFIX makes this find `unterm-cli.exe` on Windows, not just
             // bare `unterm-cli`. Fall back to a PATH lookup otherwise.
             let cli_name = format!("unterm-cli{}", std::env::consts::EXE_SUFFIX);
-            let cli = std::env::current_exe()
+            let cli_path = std::env::current_exe()
                 .ok()
                 .and_then(|exe| exe.parent().map(|d| d.join(&cli_name)))
                 .filter(|p| p.exists())
+                .map(|p| clean_canonical_path(&p));
+
+            // Never let a local `cargo run` / `cargo test` build under
+            // `target/debug` or `target/release` overwrite the user's global AI
+            // client configs with a transient workspace binary path.
+            if let Some(ref p) = cli_path {
+                if is_dev_build_path(p) {
+                    log::debug!(
+                        "setup-ai: skipping auto-registration for dev build path {}",
+                        p.display()
+                    );
+                    return;
+                }
+            }
+
+            let cli_display = cli_path
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|| cli_name.clone());
+            let expected_stamp = format_setup_ai_stamp(current, &cli_display);
+
+            if std::fs::read_to_string(&stamp)
+                .map(|s| s.trim() == expected_stamp)
+                .unwrap_or(false)
+            {
+                return; // already registered for this version + binary path
+            }
+
+            let cli = cli_path
                 .map(|p| p.into_os_string())
                 .unwrap_or_else(|| std::ffi::OsString::from(cli_name));
 
             let mut cmd = std::process::Command::new(&cli);
             cmd.arg("setup-ai")
-                // Stamp the value WE gate on, so the first-run check stays
-                // consistent even if the GUI and CLI crate versions diverge.
-                .env("UNTERM_SETUP_AI_STAMP", current)
+                // Stamp the value WE gate on (version + cli path), so moving an
+                // install or upgrading re-syncs AI configs and steady-state
+                // launches stay a single file read.
+                .env("UNTERM_SETUP_AI_STAMP", &expected_stamp)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
@@ -139,11 +163,11 @@ fn maybe_register_ai_agents() {
             }
             match cmd.spawn() {
                 // Wait so the thread (and any test harness) can observe the
-                // child finished; on the GUI it's a detached worker thread so
-                // this blocks nothing the user sees.
+                // child finished; on the GUI/Core it's a detached worker thread
+                // so this blocks nothing the user sees.
                 Ok(mut child) => {
                     log::info!(
-                        "setup-ai: registering Unterm with AI agents (first run for v{current})"
+                        "setup-ai: registering Unterm with AI agents (v{current}, {cli_display})"
                     );
                     let _ = child.wait();
                 }
@@ -151,6 +175,57 @@ fn maybe_register_ai_agents() {
             }
         })
         .ok();
+}
+
+fn format_setup_ai_stamp(version: &str, cli_path: &str) -> String {
+    format!("{version}\n{cli_path}")
+}
+
+/// Canonicalize `path` while stripping Windows' `\\?\` verbatim prefix, which
+/// breaks downstream tools (Git Bash hooks, Node/Electron MCP launchers, etc.)
+/// when written into agent config files.
+fn clean_canonical_path(path: &std::path::Path) -> std::path::PathBuf {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    strip_verbatim_prefix(&resolved)
+}
+
+fn strip_verbatim_prefix(path: &std::path::Path) -> std::path::PathBuf {
+    let s = path.to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        std::path::PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        std::path::PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Detect Cargo build output directories (`.../target/debug/...`,
+/// `.../target/release/...`, or `.../target/<triple>/debug|release/...`) so
+/// running a dev binary or `cargo test` never pollutes global AI configs.
+fn is_dev_build_path(path: &std::path::Path) -> bool {
+    let comps: Vec<String> = path
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(s) => Some(s.to_string_lossy().to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect();
+    for (i, comp) in comps.iter().enumerate() {
+        if comp == "target" {
+            if let Some(next) = comps.get(i + 1) {
+                if matches!(next.as_str(), "debug" | "release") {
+                    return true;
+                }
+                if let Some(after) = comps.get(i + 2) {
+                    if matches!(after.as_str(), "debug" | "release") {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Whether first-run discovery is this terminal's job. Not when another
@@ -258,6 +333,7 @@ pub fn start_headless_mcp_server(auth_token: &str) -> Result<u16> {
                 log::error!("headless MCP server error: {}", e);
             }
         })?;
+    maybe_register_ai_agents();
     log::info!("headless MCP server listening on {}:{}", SERVER_BIND, port);
     Ok(port)
 }
@@ -415,11 +491,55 @@ fn make_error_response(id: serde_json::Value, code: i32, message: &str) -> serde
 
 #[cfg(test)]
 mod setup_ai_tests {
-    use super::registers_itself;
+    use super::{format_setup_ai_stamp, is_dev_build_path, registers_itself, strip_verbatim_prefix};
+    use std::path::Path;
 
     #[test]
     fn only_the_standalone_terminal_registers_itself_with_ai_clients() {
         assert!(registers_itself("Unterm"));
         assert!(!registers_itself("Unzoo One"));
+    }
+
+    #[test]
+    fn dev_build_paths_are_excluded_from_auto_registration() {
+        assert!(is_dev_build_path(Path::new(
+            "/Volumes/Dev/code/unterm/target/debug/unterm-cli"
+        )));
+        assert!(is_dev_build_path(Path::new(
+            "/Volumes/Dev/code/unterm/target/release/unterm-cli"
+        )));
+        assert!(is_dev_build_path(Path::new(
+            "/Volumes/Dev/code/unterm/target/aarch64-apple-darwin/release/unterm-cli"
+        )));
+        assert!(!is_dev_build_path(Path::new(
+            "/Applications/Unterm.app/Contents/MacOS/unterm-cli"
+        )));
+        assert!(!is_dev_build_path(Path::new(
+            "/usr/local/bin/unterm-cli"
+        )));
+    }
+
+    #[test]
+    fn stamp_encodes_both_version_and_cli_path() {
+        let s1 = format_setup_ai_stamp("0.75.1", "/Applications/Unterm.app/Contents/MacOS/unterm-cli");
+        let s2 = format_setup_ai_stamp("0.75.1", "/Users/alex/Downloads/Unterm.app/Contents/MacOS/unterm-cli");
+        assert_ne!(s1, s2, "moving the install path must invalidate the stamp");
+        assert_eq!(s1, "0.75.1\n/Applications/Unterm.app/Contents/MacOS/unterm-cli");
+    }
+
+    #[test]
+    fn strip_verbatim_prefix_handles_windows_extended_paths() {
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\C:\Program Files\Unterm\unterm-cli.exe")),
+            Path::new(r"C:\Program Files\Unterm\unterm-cli.exe")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new(r"\\?\UNC\server\share\unterm-cli.exe")),
+            Path::new(r"\\server\share\unterm-cli.exe")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(Path::new("/Applications/Unterm.app/Contents/MacOS/unterm-cli")),
+            Path::new("/Applications/Unterm.app/Contents/MacOS/unterm-cli")
+        );
     }
 }

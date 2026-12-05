@@ -226,22 +226,25 @@ fn apply_codex(home: &Path, cli: &str, remove: bool, dry_run: bool) -> HookRepor
             changed = true;
         }
     } else {
+        let expected = toml::Value::Array(vec![
+            toml::Value::String(cli.to_string()),
+            toml::Value::String("agent".into()),
+            toml::Value::String("signal".into()),
+            toml::Value::String("--agent".into()),
+            toml::Value::String("codex".into()),
+            toml::Value::String("--event".into()),
+            toml::Value::String("done".into()),
+        ]);
         match table.get("notify") {
-            Some(v) if ours(v) => {}
+            Some(v) if ours(v) => {
+                if v != &expected {
+                    table.insert("notify".into(), expected);
+                    changed = true;
+                }
+            }
             Some(_) => return report("skipped(user already has a notify command)".into()),
             None => {
-                table.insert(
-                    "notify".into(),
-                    toml::Value::Array(vec![
-                        toml::Value::String(cli.to_string()),
-                        toml::Value::String("agent".into()),
-                        toml::Value::String("signal".into()),
-                        toml::Value::String("--agent".into()),
-                        toml::Value::String("codex".into()),
-                        toml::Value::String("--event".into()),
-                        toml::Value::String("done".into()),
-                    ]),
-                );
+                table.insert("notify".into(), expected);
                 changed = true;
             }
         }
@@ -587,6 +590,29 @@ mod tests {
         .unwrap();
         assert!(v.get("unterm-cockpit").is_none());
         assert!(v.get("user-hook").is_some());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn codex_hooks_self_heal_stale_cli_path() {
+        let home = tmp_home("codex-heal");
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        let r = apply_codex(&home, "/old/path/unterm-cli", false, false);
+        assert_eq!(r.action, "written");
+
+        let r = apply_codex(&home, "/Applications/Unterm.app/Contents/MacOS/unterm-cli", false, false);
+        assert_eq!(r.action, "written", "stale codex notify path should be updated");
+
+        let doc: toml::Value =
+            toml::from_str(&std::fs::read_to_string(home.join(".codex/config.toml")).unwrap())
+                .unwrap();
+        assert_eq!(
+            doc["notify"][0].as_str(),
+            Some("/Applications/Unterm.app/Contents/MacOS/unterm-cli")
+        );
+
+        let r = apply_codex(&home, "/Applications/Unterm.app/Contents/MacOS/unterm-cli", false, false);
+        assert_eq!(r.action, "unchanged");
         let _ = std::fs::remove_dir_all(&home);
     }
 }
