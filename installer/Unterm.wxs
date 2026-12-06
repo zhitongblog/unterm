@@ -64,6 +64,44 @@
       Target="unterm-cli.exe"
       TerminateProcess="1"
       RebootPrompt="no" />
+
+    <!-- Stop Unterm processes AND only Unterm's own bundled OpenConsole.exe
+         (path-scoped to [INSTALLFOLDER], never touching Windows Terminal's
+         OpenConsole.exe).
+         1. Immediate action before InstallValidate: prevents Windows Installer
+            Restart Manager from prompting "unable to close OpenConsole" during
+            interactive upgrades (OpenConsole.exe has no GUI window for WM_CLOSE,
+            and WixCloseApplications runs after InstallValidate).
+         2. Elevated deferred action before InstallFiles: cleans up any
+            administrator-owned OpenConsole.exe that the unelevated immediate
+            pass could not terminate before files are overwritten. -->
+    <SetProperty
+      Id="WixQuietExecCmdLine"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;$dir='[INSTALLFOLDER]'; foreach($n in 'unterm','unterm-core','unterm-cli'){ Get-Process -Name $n -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }; Get-Process -Name OpenConsole -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false } } | Stop-Process -Force -ErrorAction SilentlyContinue&quot;"
+      Before="CloseUntermBeforeValidate"
+      Sequence="execute" />
+    <CustomAction
+      Id="CloseUntermBeforeValidate"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="immediate"
+      Return="ignore" />
+    <SetProperty
+      Id="CloseUntermOpenConsoleDeferred"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;$dir='[INSTALLFOLDER]'; Get-Process -Name OpenConsole -ErrorAction SilentlyContinue | Where-Object { try { $_.Path -and $_.Path.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false } } | Stop-Process -Force -ErrorAction SilentlyContinue&quot;"
+      Before="CloseUntermOpenConsoleDeferred"
+      Sequence="execute" />
+    <CustomAction
+      Id="CloseUntermOpenConsoleDeferred"
+      BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+      DllEntry="WixQuietExec"
+      Execute="deferred"
+      Impersonate="no"
+      Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CloseUntermBeforeValidate" Before="InstallValidate" />
+      <Custom Action="CloseUntermOpenConsoleDeferred" Before="InstallFiles" />
+    </InstallExecuteSequence>
     <MediaTemplate EmbedCab="yes" />
 
     <!-- WixUI_Minimal gives the user a small wizard: Welcome → License →
