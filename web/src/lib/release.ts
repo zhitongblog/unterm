@@ -55,7 +55,10 @@ export function resolveRelease(stats: Stats) {
     const r = tag.replace(/^v/, "");
     return r.split(".").length === 2 ? `${r}.0` : r;
   })();
-  const latest = `${dlBaseUrl}/latest/download`;
+  // Pin GitHub asset URLs to `/download/${tag}` so a site build that happened
+  // before the newest release published never mixes `/latest/download/` with
+  // the previous tag's filename (which 404s the moment `latest` advances).
+  const latest = `${dlBaseUrl}/download/${tag}`;
   const atomgitDl = `${atomgitDlBaseUrl}/download/${tag}`;
   return {
     tag,

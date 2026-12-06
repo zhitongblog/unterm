@@ -44,9 +44,13 @@ function targetForUA(
   const tag = v;
   const bare = v.replace(/^v/, "");
   const semver = bare.split(".").length === 2 ? `${bare}.0` : bare;
+  // Always pin the GitHub path to `download/${tag}` rather than `latest/download`:
+  // if the site built before the newest GitHub Release finished publishing, `tag`
+  // is the previous release while `latest` moves to the new one, and mixing
+  // `latest/download` with a `${tag}` filename immediately 404s.
   const dlPrefix = useAtomgit
     ? `${ATOMGIT_BASE}/download/${tag}`
-    : `${BASE}/latest/download`;
+    : `${BASE}/download/${tag}`;
   const pageFallback = useAtomgit
     ? `${ATOMGIT_BASE}/tag/${tag}`
     : `${BASE}/latest`;
