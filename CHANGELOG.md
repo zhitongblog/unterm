@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.75.3 — 2026-12-08
+
+### Fixed & Polished
+
+- **Folder-First Sidebar Tabs & Subtitle Layout (`unterm-app/src/sidebar.rs`, `unterm-app/src/window.rs`).**
+  - Made lone-project sidebar tabs lead with their folder name on line one (putting agent/task + branch on line two) so multiple projects running the same AI agent no longer collapse into identical rows, while preserving user-renamed tab titles (`custom_title`) with highest priority.
+  - Rewrote `fit_subtitle` to preserve the `·` separator when truncating long left segments and budget branch width dynamically, eliminating `…⎇` collisions and wasted right-side space.
+  - Reserved a consistent `agent_icon_gutter` when agent rows are present so plain shell tabs align vertically with agent tabs.
+- **Windows MSI Upgrade `OpenConsole.exe` Cleanup (`installer/Unterm.wxs`).**
+  - Added path-scoped `WixQuietExec` custom actions before `InstallValidate` and `InstallFiles` to stop Unterm processes and only Unterm's bundled `[INSTALLFOLDER]OpenConsole.exe` (never touching Windows Terminal's `OpenConsole.exe`), preventing Restart Manager "unable to close OpenConsole" upgrade prompts.
+- **Website Release-Window Download Links (`web/functions/api/download.ts`, `web/src/lib/release.ts`).**
+  - Pinned GitHub download URLs to `/releases/download/${tag}` instead of `/releases/latest/download` so site builds during a release window never 404.
+
 ## v0.75.2 — 2026-12-05
 
 ### Fixed

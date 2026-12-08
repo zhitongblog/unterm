@@ -30,7 +30,7 @@ exclude = [
 ]
 
 [workspace.package]
-version = "0.75.2"
+version = "0.75.3"
 
 [profile.release]
 opt-level = 3

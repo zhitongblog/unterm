@@ -31,6 +31,7 @@ Dedicated agent guides:
 
 ## Recent releases
 
+- **v0.75.3 (2026-12-08):** switches lone-project sidebar tabs to folder-first naming while preserving manual tab renames, fixes subtitle truncation separator collisions and plain/agent icon alignment, adds path-scoped Windows MSI `OpenConsole.exe` cleanup before `InstallValidate`, and pins website download URLs to `/releases/download/${tag}`.
 - **v0.75.2 (2026-12-05):** completes `setup-ai` auto-registration in Core mode with canonical path change syncing and offline manifest detection, fixes Windows console `Ctrl+C` handler re-registration order after `AttachConsole`, and updates macOS CI runners & build hygiene.
 - **v0.75.1 (2026-12-01):** fixes unclickable window after minimize/restore on macOS and Windows (hit-test passthrough `UntermBackdropView`, focus/drag/modifier reset, restore swapchain sync) and raises default initial window size to `1120×700` with `560×360` minimum bounds.
 - **v0.75.0 (2026-11-30):** ships the complete Liquid Obsidian × SoloMD Warm Ember Orange UI redesign with real macOS behind-window smoked-glass vibrancy (`NSVisualEffectView`), floating rounded `#0E0E0C` terminal cards, high-contrast Twin Glass Panes brand logo across all platforms, unified smoked-glass modals/search bar/Web Settings/Mobile Cockpit, Windows Dynamic Island & split-pane fixes, and redesigned `unterm.app` website.
