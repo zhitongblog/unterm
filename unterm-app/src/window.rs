@@ -3534,6 +3534,7 @@ impl App {
                             })
                             .unwrap_or_default()
                     }),
+                    custom_title: self.window.tab_titles.contains_key(&tab),
                     agent: facts
                         .as_ref()
                         .and_then(|facts| {
@@ -3911,31 +3912,10 @@ impl App {
     }
 
     /// A row's second line fitted to `room`: what comes before the branch cut
-    /// at its end if it must be, the branch cut once in its middle.
+    /// at its end if it must be (keeping the `·` separator intact), the branch
+    /// cut once in its middle.
     fn fit_subtitle(&mut self, subtitle: &str, room: f32) -> String {
-        if self.chrome_width(subtitle) <= room {
-            return subtitle.to_string();
-        }
-        const MARK: &str = "\u{e0a0} ";
-        let Some(at) = subtitle.find(MARK) else {
-            return self.chrome_fit(subtitle, room);
-        };
-        let (before, branch) = (&subtitle[..at], &subtitle[at + MARK.len()..]);
-        let mark = self.chrome_width(MARK);
-        // Whatever precedes the branch keeps its words while the branch still
-        // has room for a recognisable few characters; past that it gives way.
-        let floor = self.chrome_width("feat/abc\u{2026}xyz");
-        let before = if self.chrome_width(before) + mark + floor <= room {
-            before.to_string()
-        } else {
-            self.chrome_fit(before, (room * 0.4).max(0.0))
-        };
-        let rest = room - self.chrome_width(&before) - mark;
-        let branch = crate::sidebar::fit_middle(branch, rest, &mut |text| self.chrome_width(text));
-        if branch.is_empty() {
-            return self.chrome_fit(&before, room);
-        }
-        format!("{before}{MARK}{branch}")
+        crate::sidebar::fit_subtitle(subtitle, room, &mut |text| self.chrome_width(text))
     }
 
     /// One row of the strip on its rail: the tab's icon centred, its status
@@ -5100,6 +5080,24 @@ impl App {
 
         let on_rail = self.sidebar_on_rail();
         let project_colors = self.window.sidebar_hues.colors(&rows, chrome.is_light);
+        // Reserve one consistent icon gutter whenever any tab shows an agent
+        // mark, so plain shell rows align vertically with agent rows instead
+        // of jutting out to the left.
+        let agent_icon_gutter = if on_rail {
+            0.0
+        } else {
+            rows.iter()
+                .filter_map(|row| match row {
+                    crate::sidebar::Row::Tab { icon, .. }
+                        if crate::sidebar::is_agent_icon(*icon) =>
+                    {
+                        Some(*icon)
+                    }
+                    _ => None,
+                })
+                .map(|icon| self.chrome_width(&icon.to_string()) + 7.0 * pt)
+                .fold(0.0_f32, f32::max)
+        };
         for (index, row_top, row_height) in self.sidebar_layout(&rows, scroll, first_row, footer_reserve) {
             let row = &rows[index];
             if on_rail {
@@ -5263,16 +5261,15 @@ impl App {
                     // the boxy `>_` glyph for ultra-clean Design D typography;
                     // AI Agent sessions (Claude / Codex / Gemini) keep their
                     // warm-orange agent mark.
-                    let mut pen = row_left + 13.0 * pt;
+                    let icon_left = row_left + 13.0 * pt;
                     if crate::sidebar::is_agent_icon(*icon) {
                         let mut c = chrome.focus_rail;
                         if !*active && !hovered {
                             c[3] = 0.86;
                         }
-                        pen = self.append_chrome(&icon.to_string(), c, (pen, first_top), quads);
-                        pen += 7.0 * pt;
+                        self.append_chrome(&icon.to_string(), c, (icon_left, first_top), quads);
                     }
-                    let text_left = pen;
+                    let text_left = icon_left + agent_icon_gutter;
 
                     // The row's one status mark, against the right edge of
                     // the first line: a hand asks, a spinner works, a tick

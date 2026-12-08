@@ -297,6 +297,111 @@ pub fn fit_middle(text: &str, room: f32, measure: &mut dyn FnMut(&str) -> f32) -
     best
 }
 
+/// `text` cut at its end to fit `room`, with one trailing ellipsis.
+fn fit_end(text: &str, room: f32, measure: &mut dyn FnMut(&str) -> f32) -> String {
+    if room <= 0.0 {
+        return String::new();
+    }
+    if measure(text) <= room {
+        return text.to_string();
+    }
+    let ellipsis_w = measure("\u{2026}");
+    if ellipsis_w > room {
+        return String::new();
+    }
+    let mut used = ellipsis_w;
+    let mut kept = String::new();
+    let mut buf = [0u8; 4];
+    for ch in text.chars() {
+        let wide = measure(ch.encode_utf8(&mut buf));
+        if used + wide > room {
+            break;
+        }
+        kept.push(ch);
+        used += wide;
+    }
+    format!("{kept}\u{2026}")
+}
+
+/// Fit a sidebar subtitle (`"<left>  ·  \u{e0a0} <branch>"`) into `room`.
+///
+/// Separates the `"  ·  "` delimiter before truncating the left side so the
+/// ellipsis never eats the separator and collides with the branch glyph, and
+/// reserves only what the actual branch needs (up to a floor) instead of
+/// aggressively shrinking the left side when the branch is short.
+pub fn fit_subtitle(
+    subtitle: &str,
+    room: f32,
+    measure: &mut dyn FnMut(&str) -> f32,
+) -> String {
+    if measure(subtitle) <= room {
+        return subtitle.to_string();
+    }
+    const MARK: &str = "\u{e0a0} ";
+    const SEP: &str = "  \u{00b7}  ";
+    const TIGHT_SEP: &str = " \u{00b7} ";
+    let Some(at) = subtitle.find(MARK) else {
+        return fit_end(subtitle, room, measure);
+    };
+    let raw_before = &subtitle[..at];
+    let branch = &subtitle[at + MARK.len()..];
+    let mark_w = measure(MARK);
+
+    let (left, had_sep) = match raw_before.strip_suffix(SEP) {
+        Some(stripped) => (stripped, true),
+        None => (raw_before.trim_end(), !raw_before.trim_end().is_empty()),
+    };
+
+    if left.is_empty() {
+        let rest = (room - mark_w).max(0.0);
+        let fitted_branch = fit_middle(branch, rest, measure);
+        return if fitted_branch.is_empty() {
+            String::new()
+        } else {
+            format!("{MARK}{fitted_branch}")
+        };
+    }
+
+    let sep = if had_sep {
+        if measure(left) + measure(SEP) + mark_w + measure(branch) <= room {
+            SEP
+        } else {
+            TIGHT_SEP
+        }
+    } else {
+        ""
+    };
+    let sep_w = measure(sep);
+
+    let branch_floor = measure("feat/abc\u{2026}xyz");
+    let branch_reserve = measure(branch).min(branch_floor);
+    let left_room = (room - sep_w - mark_w - branch_reserve).max(0.0);
+    let fitted_left = if measure(left) <= left_room {
+        left.to_string()
+    } else if left_room > 0.0 {
+        fit_end(left, left_room, measure)
+    } else {
+        String::new()
+    };
+
+    if fitted_left.is_empty() {
+        let rest = (room - mark_w).max(0.0);
+        let fitted_branch = fit_middle(branch, rest, measure);
+        return if fitted_branch.is_empty() {
+            fit_end(left, room, measure)
+        } else {
+            format!("{MARK}{fitted_branch}")
+        };
+    }
+
+    let rest = (room - measure(&fitted_left) - sep_w - mark_w).max(0.0);
+    let fitted_branch = fit_middle(branch, rest, measure);
+    if fitted_branch.is_empty() {
+        return fit_end(left, room, measure);
+    }
+    format!("{fitted_left}{sep}{MARK}{fitted_branch}")
+}
+
 /// The previous front end kept a one-tab window compact and only spent the
 /// full sidebar width once the list actually needed it.
 pub fn adaptive_default_width(_tab_count: usize) -> f32 {
@@ -513,6 +618,9 @@ pub fn progress_bar(progress: unterm_engine::TerminalProgress) -> (f32, [f32; 4]
 pub struct TabInfo {
     pub index: usize,
     pub title: String,
+    /// True when the user explicitly renamed this tab; outranks folder/agent/task
+    /// defaults so manual names are never overwritten.
+    pub custom_title: bool,
     /// What the agent in this pane wants, if anything.
     pub badge: Option<crate::cockpit::Badge>,
     /// The AI agent bound to the pane, if one is. The agent's name *is* the
@@ -563,7 +671,12 @@ pub fn rows(tabs: &[TabInfo], collapsed: &std::collections::HashSet<String>) -> 
     let grouped = projects.len() > 1;
 
     if !grouped {
-        rows.extend(rest.iter().map(|tab| row_for(tab, grouped)));
+        // When a single tab owns its folder, lead with the folder name so the
+        // strip stays folder-centric; when several tabs share the one folder
+        // without a group header, lead with task/agent so siblings stay
+        // distinct.
+        let folder_first = rest.len() == 1;
+        rows.extend(rest.iter().map(|tab| row_for(tab, false, folder_first)));
         return rows;
     }
 
@@ -590,9 +703,9 @@ pub fn rows(tabs: &[TabInfo], collapsed: &std::collections::HashSet<String>) -> 
         // nothing.
         // A header over a single tab says the tab's own name twice. Only a
         // project with several tabs gets one; a lone tab carries its folder
-        // and branch itself.
+        // as the primary label and puts its agent/task + branch on line two.
         if members.len() == 1 && !key.as_ref().is_some_and(|key| collapsed.contains(key)) {
-            rows.push(row_for(members[0], false));
+            rows.push(row_for(members[0], false, true));
             continue;
         }
         if let Some(key) = key {
@@ -616,18 +729,19 @@ pub fn rows(tabs: &[TabInfo], collapsed: &std::collections::HashSet<String>) -> 
             if folded && !tab.active {
                 continue;
             }
-            rows.push(row_for(tab, grouped));
+            rows.push(row_for(tab, grouped, false));
         }
     }
     rows
 }
 
 /// One tab's line.
-fn row_for(tab: &TabInfo, grouped: bool) -> Row {
+fn row_for(tab: &TabInfo, grouped: bool, folder_first: bool) -> Row {
+    let label = label_for(tab, folder_first);
     Row::Tab {
         index: tab.index,
-        label: label_for(tab),
-        subtitle: subtitle_for(tab, grouped),
+        subtitle: subtitle_for(tab, grouped, folder_first, &label),
+        label,
         detail: tab.foreground.clone(),
         active: tab.active,
         icon: shell_icon(tab.agent.as_deref().unwrap_or(&tab.title)),
@@ -670,15 +784,40 @@ pub fn output_looks_like_error(lines: &[String]) -> bool {
     })
 }
 
+fn folder_label(tab: &TabInfo) -> Option<String> {
+    let cwd = tab.cwd.as_deref()?;
+    let name = if is_home(cwd) {
+        "~".to_string()
+    } else {
+        leaf(cwd)
+    };
+    (!name.is_empty()).then_some(name)
+}
+
 /// What a tab's line says.
 ///
-/// The command in front of the shell first: three shells in one project are
-/// told apart by what they are doing, not by all being called the same thing.
-fn label_for(tab: &TabInfo) -> String {
+/// The sidebar is project/folder-centric: when a tab is the sole row for its
+/// folder (`folder_first`), the folder name leads line one so ten projects
+/// running the same agent don't collapse into ten identical agent rows. When a
+/// folder has several tabs (either under a `Row::Group` header or as the sole
+/// project in the window), line one leads with the agent's task or name so
+/// sibling tabs in the same folder stay distinct.
+fn label_for(tab: &TabInfo, folder_first: bool) -> String {
     use unterm_engine::next_core::tab_title::{resolve_name, TabContext, TabTitleRules};
 
-    // What an agent is doing is what its row is about; its name goes to the
-    // second line. Without a task, the name is the title.
+    if tab.custom_title && !tab.title.trim().is_empty() {
+        return tab.title.trim().to_string();
+    }
+
+    if folder_first {
+        if let Some(folder) = folder_label(tab) {
+            return folder;
+        }
+    }
+
+    // Inside a multi-tab folder, what an agent is doing is what distinguishes
+    // sibling rows; its name goes to the second line. Without a task, the
+    // agent name is the title.
     if let Some(task) = tab.task.as_deref().filter(|task| !task.trim().is_empty()) {
         return task.trim().to_string();
     }
@@ -688,11 +827,8 @@ fn label_for(tab: &TabInfo) -> String {
     // A shell sitting at its prompt is known by where it is. Three rows all
     // reading "zsh" said nothing at all.
     if is_a_shell_name(&tab.title) || is_prompt_title(&tab.title) {
-        if let Some(cwd) = tab.cwd.as_deref() {
-            let name = if is_home(cwd) { "~".to_string() } else { leaf(cwd) };
-            if !name.is_empty() {
-                return name;
-            }
+        if let Some(folder) = folder_label(tab) {
+            return folder;
         }
     }
 
@@ -716,21 +852,34 @@ fn label_for(tab: &TabInfo) -> String {
 }
 
 /// A tab's second line, if it has anything to say.
-fn subtitle_for(tab: &TabInfo, grouped: bool) -> Option<String> {
+fn subtitle_for(tab: &TabInfo, grouped: bool, folder_first: bool, label: &str) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    // The label is the agent's task: name the agent here.
-    if tab.task.as_deref().is_some_and(|task| !task.trim().is_empty()) {
-        if let Some(agent) = tab.agent.as_deref().filter(|name| !name.trim().is_empty()) {
-            parts.push(agent.trim().to_string());
+    let task = tab.task.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let agent = tab.agent.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let folder = folder_label(tab);
+
+    if folder_first && folder.as_deref() == Some(label) {
+        // Line one is the folder name; put the agent's task (or name) on line
+        // two alongside the branch.
+        if let Some(task) = task {
+            parts.push(task.to_string());
+        } else if let Some(agent) = agent {
+            parts.push(agent.to_string());
         }
-    }
-    // Where it is -- unless a project header above already says, or the
-    // label already is the folder.
-    if !grouped {
-        if let Some(cwd) = tab.cwd.as_deref() {
-            let name = if is_home(cwd) { "~".to_string() } else { leaf(cwd) };
-            if !name.is_empty() && name != label_for(tab) {
-                parts.push(name);
+    } else {
+        // Line one is the agent's task: name the agent here.
+        if task.is_some() {
+            if let Some(agent) = agent {
+                parts.push(agent.to_string());
+            }
+        }
+        // Where it is -- unless a project header above already says, or the
+        // label already is the folder.
+        if !grouped {
+            if let Some(name) = folder {
+                if name != label {
+                    parts.push(name);
+                }
             }
         }
     }
@@ -1056,6 +1205,7 @@ mod tests {
         TabInfo {
             index,
             title: title.to_string(),
+            custom_title: false,
             badge: None,
             agent: None,
             cwd: cwd.map(str::to_string),
@@ -1239,6 +1389,7 @@ mod tests {
             TabInfo {
                 index: 0,
                 title: "a very long shell name that goes on".to_string(),
+                custom_title: false,
                 badge: None,
                 agent: None,
                 cwd: Some("/work/some/deeply/nested/project".to_string()),
@@ -1275,6 +1426,7 @@ mod tests {
         let rows = rows_of(&[TabInfo {
             index: 0,
             title: "pwsh".to_string(),
+            custom_title: false,
             badge: None,
             agent: None,
             cwd: Some("/work/app".to_string()),
@@ -1314,7 +1466,17 @@ mod tests {
             agent: Some("codex".into()),
             ..tab(0, "pwsh", Some("/work/app"))
         }]);
-        assert!(text_of(&agent[0]).contains("codex"));
+        let Row::Tab {
+            label, subtitle, ..
+        } = &agent[0]
+        else {
+            panic!("a tab row");
+        };
+        assert_eq!(label, "app");
+        assert!(
+            subtitle.as_deref().unwrap_or_default().contains("codex"),
+            "{subtitle:?}"
+        );
         assert!(!text_of(&agent[0]).contains("pwsh"));
     }
 
@@ -1409,21 +1571,94 @@ mod tests {
         }
     }
 
-    /// An agent's task is the row's title; its name moves to the second line.
+    /// A lone tab leads with its folder name and puts its agent/task + branch
+    /// on the second line; sibling tabs in the same folder lead with their
+    /// task or agent name so they stay distinct.
     #[test]
-    fn an_agents_task_leads_its_row() {
-        let rows = rows_of(&[TabInfo {
-            agent: Some("claude".into()),
-            task: Some("Rotate buttons for PDFs".into()),
-            branch: Some("main".into()),
-            ..tab(0, "claude", Some("/work/pdf"))
-        }]);
-        let crate::sidebar::Row::Tab { label, subtitle, .. } = &rows[0] else {
+    fn lone_tab_leads_with_folder_and_grouped_tabs_lead_with_task_or_agent() {
+        // Multi-project: each lone project leads with its folder name even
+        // when every tab runs the same agent.
+        let rows = rows_of(&[
+            TabInfo {
+                agent: Some("antigravity".into()),
+                branch: Some("main".into()),
+                ..tab(0, "antigravity", Some("/work/pdf"))
+            },
+            TabInfo {
+                agent: Some("antigravity".into()),
+                branch: Some("master".into()),
+                ..tab(1, "antigravity", Some("/work/unterm"))
+            },
+            TabInfo {
+                agent: Some("claude".into()),
+                task: Some("Rotate buttons for PDFs".into()),
+                branch: Some("main".into()),
+                ..tab(2, "claude", Some("/work/notebook"))
+            },
+        ]);
+        let Row::Tab { label, subtitle, .. } = &rows[0] else {
             panic!("a tab row");
         };
+        assert_eq!(label, "pdf");
+        let sub = subtitle.as_deref().unwrap_or_default();
+        assert!(sub.contains("antigravity") && sub.contains("main"), "{sub:?}");
+
+        let Row::Tab { label, subtitle, .. } = &rows[1] else {
+            panic!("a tab row");
+        };
+        assert_eq!(label, "unterm");
+        let sub = subtitle.as_deref().unwrap_or_default();
+        assert!(sub.contains("antigravity") && sub.contains("master"), "{sub:?}");
+
+        let Row::Tab { label, subtitle, .. } = &rows[2] else {
+            panic!("a tab row");
+        };
+        assert_eq!(label, "notebook");
+        let sub = subtitle.as_deref().unwrap_or_default();
+        assert!(
+            sub.contains("Rotate buttons for PDFs") && sub.contains("main"),
+            "{sub:?}"
+        );
+
+        // Multi-tab project: header carries the folder name, child rows lead
+        // with task or agent name.
+        let grouped_rows = rows_of(&[
+            TabInfo {
+                agent: Some("claude".into()),
+                task: Some("Rotate buttons for PDFs".into()),
+                branch: Some("main".into()),
+                ..tab(0, "claude", Some("/work/pdf"))
+            },
+            TabInfo {
+                agent: Some("antigravity".into()),
+                branch: Some("main".into()),
+                ..tab(1, "antigravity", Some("/work/pdf"))
+            },
+            TabInfo {
+                agent: Some("antigravity".into()),
+                branch: Some("master".into()),
+                ..tab(2, "antigravity", Some("/work/unterm"))
+            },
+        ]);
+        assert!(matches!(&grouped_rows[0], Row::Group { label, .. } if label == "pdf"));
+        let Row::Tab { label, subtitle, .. } = &grouped_rows[1] else {
+            panic!("first grouped tab");
+        };
         assert_eq!(label, "Rotate buttons for PDFs");
-        let subtitle = subtitle.as_deref().unwrap_or_default();
-        assert!(subtitle.contains("claude") && subtitle.contains("main"), "{subtitle:?}");
+        let sub = subtitle.as_deref().unwrap_or_default();
+        assert!(sub.contains("claude") && sub.contains("main"), "{sub:?}");
+        let Row::Tab { label, subtitle, .. } = &grouped_rows[2] else {
+            panic!("second grouped tab");
+        };
+        assert_eq!(label, "antigravity");
+        let sub = subtitle.as_deref().unwrap_or_default();
+        assert!(sub.contains("main") && !sub.contains("pdf"), "{sub:?}");
+        let Row::Tab { label, subtitle, .. } = &grouped_rows[3] else {
+            panic!("lone sibling project");
+        };
+        assert_eq!(label, "unterm");
+        let sub = subtitle.as_deref().unwrap_or_default();
+        assert!(sub.contains("antigravity") && sub.contains("master"), "{sub:?}");
     }
 
     /// Only a title that is a task counts as one: the agent's own name, a
@@ -1641,6 +1876,45 @@ mod tests {
         assert!(shown.starts_with("chore/"), "{shown}");
         assert!(shown.ends_with("backups"), "{shown}");
         assert_eq!(fit_middle("main", 20.0, &mut measure), "main");
+    }
+
+    #[test]
+    fn fit_subtitle_keeps_separator_and_uses_room_when_branch_is_short() {
+        let mut measure = |text: &str| text.chars().count() as f32;
+        let shown = fit_subtitle(
+            "antigravity  \u{00b7}  \u{e0a0} main *2",
+            20.0,
+            &mut measure,
+        );
+        // Never glues ellipsis directly onto the branch glyph.
+        assert!(!shown.contains("\u{2026}\u{e0a0}"), "separator eaten: {shown:?}");
+        assert!(shown.contains(" \u{00b7} \u{e0a0} main *2"), "got {shown:?}");
+        assert!(shown.chars().count() <= 20, "overflowed room: {shown:?}");
+        // Short branch leaves generous room for the left text (8 chars vs old 40% cap).
+        assert!(shown.starts_with("antigra\u{2026}"), "too aggressively cut: {shown:?}");
+    }
+
+    #[test]
+    fn custom_tab_title_outranks_folder_first() {
+        let rows = rows_of(&[
+            TabInfo {
+                custom_title: true,
+                agent: Some("antigravity".into()),
+                branch: Some("main".into()),
+                ..tab(0, "prod deploy", Some("/work/unterm"))
+            },
+            TabInfo {
+                agent: Some("antigravity".into()),
+                branch: Some("main".into()),
+                ..tab(1, "antigravity", Some("/work/pdf"))
+            },
+        ]);
+        let Row::Tab { label, subtitle, .. } = &rows[0] else {
+            panic!("first row");
+        };
+        assert_eq!(label, "prod deploy");
+        let sub = subtitle.as_deref().unwrap_or_default();
+        assert!(sub.contains("unterm") && sub.contains("main"), "{sub:?}");
     }
 
     /// Rows are as tall as what they hold, so what fits is counted from the
