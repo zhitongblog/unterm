@@ -549,8 +549,12 @@ $Suites = @(
         # 35 since a row picked from the keyboard is brought into view by its
         # own height, and a project keeps its colour while others come and go.
         # 36 since a tab carries the progress a program reports with OSC 9;4.
-        ExpectedCount = 36
+        # 38 since fit_subtitle separator preservation and custom_title priority
+        # tests were added for folder-first sidebar tabs.
+        ExpectedCount = 38
         RequiredTests = @(
+            "sidebar::tests::fit_subtitle_keeps_separator_and_uses_room_when_branch_is_short",
+            "sidebar::tests::custom_tab_title_outranks_folder_first",
             "sidebar::tests::progress_fills_its_share_in_status_colours",
             "sidebar::tests::a_tall_row_is_followed_by_its_own_height",
             "sidebar::tests::a_project_keeps_its_colour_as_others_come_and_go",
