@@ -27,14 +27,43 @@ struct ForwardClient {
 
 impl ForwardClient {
     fn connect_registered() -> Result<Self> {
-        let info = unterm_services::server_info::read();
-        if info.mcp_port == 0 || info.auth_token.is_empty() {
+        let mut candidates: Vec<unterm_services::server_info::InstanceInfo> = Vec::new();
+        let primary = unterm_services::server_info::read();
+        if primary.mcp_port != 0 && !primary.auth_token.is_empty() {
+            candidates.push(primary);
+        }
+        // Also try every other registered live instance (newest first): on
+        // Windows, a stale `active.json` whose PID was recycled by an unrelated
+        // process makes `server_info::read()` hand back a dead port even while
+        // a real Unterm instance is running under `instances/<name>.json`.
+        let mut others = unterm_services::server_info::list_live_instances();
+        others.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+        for inst in others {
+            if inst.mcp_port == 0 || inst.auth_token.is_empty() {
+                continue;
+            }
+            if !candidates
+                .iter()
+                .any(|c| c.pid == inst.pid && c.mcp_port == inst.mcp_port)
+            {
+                candidates.push(inst);
+            }
+        }
+        if candidates.is_empty() {
             return Err(anyhow!("no instance is registered"));
         }
-        if !unterm_services::server_info::pid_alive(info.pid) {
-            return Err(anyhow!("the registered instance is no longer running"));
+        let mut last_err = anyhow!("no live instance accepted the connection");
+        for info in candidates {
+            if !unterm_services::server_info::pid_alive(info.pid) {
+                last_err = anyhow!("the registered instance {} is no longer running", info.id);
+                continue;
+            }
+            match Self::connect_addr(("127.0.0.1", info.mcp_port), &info.auth_token) {
+                Ok(client) => return Ok(client),
+                Err(err) => last_err = err,
+            }
         }
-        Self::connect_addr(("127.0.0.1", info.mcp_port), &info.auth_token)
+        Err(last_err)
     }
 
     fn connect_addr(addr: (&str, u16), auth_token: &str) -> Result<Self> {

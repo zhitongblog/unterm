@@ -1019,10 +1019,24 @@ fn write_legacy_token(token: &str) -> Result<()> {
     write_private_file(&path, token.as_bytes())
 }
 
+fn mcp_port_reachable(port: u16) -> bool {
+    if port == 0 {
+        return false;
+    }
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(150)).is_ok()
+}
+
 fn claim_compat_files_if_needed(info: &InstanceInfo) -> Result<()> {
     let should_claim_active = match fs::read_to_string(active_pointer_path()) {
         Ok(content) => match serde_json::from_str::<InstanceInfo>(&content) {
-            Ok(prev) => prev.id == info.id || !pid_alive(prev.pid),
+            // On Windows, PIDs are aggressively recycled across reboots; a
+            // stale active.json whose PID now belongs to an unrelated process
+            // will have pid_alive == true while its mcp_port refuses
+            // connections. Reclaim active.json if the old port is unreachable.
+            Ok(prev) => {
+                prev.id == info.id || !pid_alive(prev.pid) || !mcp_port_reachable(prev.mcp_port)
+            }
             Err(_) => true,
         },
         Err(_) => true,
