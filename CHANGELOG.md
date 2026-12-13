@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.75.4 — 2026-12-13
+
+### Fixed
+
+- **Single-Process Multi-Window Forwarding for "Open in Unterm" (`unterm-app/src/forward.rs`, `unterm-app/src/lib.rs`, `unterm-app/src/window.rs`).**
+  - Forwarded non-`--tab` launches (such as Windows Explorer's "Open in Unterm" / "Open Unterm here" or re-launching `unterm.exe`) to the running GUI instance via `instance.new_window` (carrying `cwd` and `command`) and brought the newly opened window to the foreground.
+  - Eliminated duplicate GUI processes attaching to the same `unterm-core`, which previously caused both windows to adopt identical copies of every tab, fight over PTY resizes, lag, and disrupt input in the original window when the second window closed.
+- **CI Gate Sync (`ci/next-core-gui-pane.ps1`).**
+  - Updated `sidebar::tests::` gate count to 38 and registered the new `fit_subtitle` and `custom_title` tests as required checks.
+
 ## v0.75.3 — 2026-12-08
 
 ### Fixed & Polished
