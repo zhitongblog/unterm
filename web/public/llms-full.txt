@@ -31,6 +31,7 @@ Dedicated agent guides:
 
 ## Recent releases
 
+- **v0.75.5 (2026-12-13):** makes Windows single-process multi-window forwarding resilient to Windows PID reuse in `active.json` (port reachability check + live-instance fallback) and fixes Windows Installer `Formatted` string escaping in the MSI `OpenConsole.exe` pre-upgrade cleanup action.
 - **v0.75.4 (2026-12-13):** forwards "Open in Unterm" / "Open Unterm here" launches to the running GUI instance via `instance.new_window` (single-process multi-window) and focuses the new window, preventing duplicate GUI processes from adopting the same Core tabs, fighting over PTY resizes, or breaking input when the second window closes.
 - **v0.75.3 (2026-12-08):** switches lone-project sidebar tabs to folder-first naming while preserving manual tab renames, fixes subtitle truncation separator collisions and plain/agent icon alignment, adds path-scoped Windows MSI `OpenConsole.exe` cleanup before `InstallValidate`, and pins website download URLs to `/releases/download/${tag}`.
 - **v0.75.2 (2026-12-05):** completes `setup-ai` auto-registration in Core mode with canonical path change syncing and offline manifest detection, fixes Windows console `Ctrl+C` handler re-registration order after `AttachConsole`, and updates macOS CI runners & build hygiene.

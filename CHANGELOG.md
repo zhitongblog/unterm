@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.75.5 — 2026-12-13
+
+### Fixed
+
+- **Windows PID-Reuse Resilience for Single-Process Multi-Window Forwarding (`unterm-services/src/server_info.rs`, `unterm-app/src/forward.rs`).**
+  - Verified `127.0.0.1:<mcp_port>` reachability in `claim_compat_files_if_needed()` so a stale `active.json` whose PID was recycled by Windows for an unrelated process is reclaimed instead of blocking new instances forever.
+  - Updated `ForwardClient::connect_registered()` to fall through across `list_live_instances()` when `active.json` points to an unreachable recycled-PID port.
+- **Windows MSI `OpenConsole.exe` Cleanup Escaping (`installer/Unterm.wxs`).**
+  - Replaced `[System.StringComparison]` / `{ try { ... } }` in `WixQuietExec` PowerShell command lines with brace-free `Where-Object Path -like ($dir + '*')` so Windows Installer's `Formatted` string parser no longer strips the filter block.
+
 ## v0.75.4 — 2026-12-13
 
 ### Fixed

@@ -1,6 +1,6 @@
 [package]
 name = "unterm-settings"
-version = "0.75.4"
+version = "0.75.5"
 edition = "2021"
 publish = false
 
