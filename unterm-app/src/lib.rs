@@ -259,15 +259,31 @@ fn run() -> anyhow::Result<()> {
         log::info!("administrator window: in-process sessions, no agent surface");
     }
 
-    // "Open in Unterm tab": the window the user means is the one already
-    // open. Forward the directory there and exit; only with nobody to take
-    // it does this process go on to become a window itself.
-    if args.tab && !admin {
-        if let Some(cwd) = args.cwd.as_deref() {
-            match forward::open_tab_in_live_window(cwd) {
+    // "Open in Unterm tab" (`--tab`) or "Open in Unterm" / "Open Unterm here":
+    // when a live GUI instance is already running, forward the request there
+    // and exit so all windows stay in one process (sharing the GPU adapter,
+    // `FrameCache`, and window-to-pane ownership). Spawning a second GUI
+    // process against the same `unterm-core` caused both processes to adopt
+    // every Core session into duplicate tabs and fight over PTY resizes.
+    if !admin {
+        if args.tab {
+            if let Some(cwd) = args.cwd.as_deref() {
+                match forward::open_tab_in_live_window(cwd) {
+                    Ok(()) => return Ok(()),
+                    Err(err) => {
+                        log::info!("no live window took the tab ({err:#}); opening one");
+                    }
+                }
+            }
+        } else if args.config.is_none() && args.profile.is_none() {
+            match forward::open_window_in_live_instance(
+                args.cwd.as_deref(),
+                args.profile.as_deref(),
+                &args.command,
+            ) {
                 Ok(()) => return Ok(()),
                 Err(err) => {
-                    log::info!("no live window took the tab ({err:#}); opening one");
+                    log::info!("no live instance took the new window ({err:#}); opening one");
                 }
             }
         }

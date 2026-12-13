@@ -6697,6 +6697,8 @@ impl App {
                 self.draw();
                 if let Some(live) = self.window.state.as_ref() {
                     crate::win_chrome::set_startup_cloak(&live.window, false);
+                    crate::win_chrome::bring_to_front(&live.window);
+                    live.window.focus_window();
                 }
             }
             Err(err) => {
