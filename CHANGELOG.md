@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.75.6 — 2026-12-17
+
+### Fixed
+
+- **Periodic Stutter & Typing Lag Under Multi-Session / Heavy Output (`unterm-engine`, `unterm-core`, `unterm-app`, `unterm-services`).**
+  - Replaced hot-path full session snapshots and styled-screen cloning with lightweight `SessionWatchSnapshot` watch probes, phased cursor/scrollback/title/cwd resolution, shared `Arc` styled-screen reads (`read_styled_screen_if_changed`), direct `pane_pulse` reads, compact style serde, and throttled (`200ms`) child-liveness probing.
+  - Coalesced Core `FrameCache` updates and events, with shorter background batching (`96ms`) and throttled hidden-pane refresh (`800ms`) driven by GUI visibility hints; Core's event watcher now tracks only lightweight revision/dead transitions.
+  - Moved GUI housekeeping off the UI thread with coalescing workers: color/cell-size reporting, last-session saves, agent publishing, server-info reads, and throttled (`1500ms`) cockpit peer-status scanning; the cockpit feed no longer issues duplicate pulse/title RPCs per frame.
+- **Release Update-Check Crash on Transient Network Failures (`unterm-settings`).**
+  - Replaced `http_req 0.11` — whose spawned reader thread panics on `recv()` network failure, aborting the whole release GUI under `panic = "abort"` — with the workspace `reqwest` blocking client in both the GitHub update check and Unzoo Browser calls, and removed the unused `http_req` dependency.
+  - Added bounded connect/total timeouts (`5s`/`15s` for the GitHub update check, `2s`/`12s` for Unzoo Browser requests) and HTTP error-status checks.
+
 ## v0.75.5 — 2026-12-13
 
 ### Fixed
