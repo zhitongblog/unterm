@@ -129,7 +129,7 @@ mod tests {
             },
             root_pid: child.process_id(),
             master: parking_lot::Mutex::new(pair.master),
-            child: parking_lot::Mutex::new(child),
+            child: Arc::new(parking_lot::Mutex::new(child)),
             writer,
             output: Arc::new(parking_lot::Mutex::new(String::new())),
             screen: Arc::new(parking_lot::Mutex::new(super::super::NextCoreScreen::new(

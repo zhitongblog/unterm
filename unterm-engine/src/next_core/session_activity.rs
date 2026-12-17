@@ -153,7 +153,7 @@ mod tests {
             },
             root_pid: child.process_id(),
             master: Mutex::new(pair.master),
-            child: Mutex::new(child),
+            child: Arc::new(Mutex::new(child)),
             writer,
             output: Arc::new(Mutex::new(String::new())),
             screen: Arc::new(Mutex::new(super::super::NextCoreScreen::new(80, 24))),

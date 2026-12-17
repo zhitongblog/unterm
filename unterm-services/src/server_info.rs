@@ -689,26 +689,19 @@ pub fn read() -> InstanceInfo {
         .unwrap_or_default()
 }
 
-/// Read this current process's instance file (or default if not yet written).
+/// Read this process's instance metadata.
+///
+/// Every in-process writer updates `current_info` after committing the file,
+/// so the memory cache is authoritative for the GUI's housekeeping calls;
+/// only a cold/cleared cache falls back to disk under the file lock.
 pub fn read_current() -> InstanceInfo {
-    static LAST_DISK_READ: std::sync::OnceLock<Mutex<Option<(String, std::time::Instant)>>> =
-        std::sync::OnceLock::new();
     let id = match current_instance_id() {
         Some(id) => id,
         None => return InstanceInfo::default(),
     };
-    let last_read = LAST_DISK_READ.get_or_init(|| Mutex::new(None));
     if let Some(cached) = current_info().lock().clone() {
         if cached.id == id {
-            let fresh = last_read
-                .lock()
-                .as_ref()
-                .is_some_and(|(cached_id, at)| {
-                    cached_id == &id && at.elapsed() < std::time::Duration::from_millis(1000)
-                });
-            if fresh {
-                return cached;
-            }
+            return cached;
         }
     }
     let _g = file_lock().lock();
@@ -719,7 +712,6 @@ pub fn read_current() -> InstanceInfo {
         .unwrap_or_default();
     if !info.id.is_empty() {
         *current_info().lock() = Some(info.clone());
-        *last_read.lock() = Some((id, std::time::Instant::now()));
     }
     info
 }
@@ -899,6 +891,38 @@ pub fn set_agents(agents: Vec<InstanceAgentInfo>) -> Result<()> {
     claim_compat_files_if_needed(&info)?;
     *last_written_agents().lock() = Some(agents);
     Ok(())
+}
+
+/// Publish agents off the GUI thread through a persistent coalescing worker,
+/// so repeated cockpit polls never spawn threads or block on the file lock.
+pub fn publish_agents_async(agents: Vec<InstanceAgentInfo>) {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<Vec<InstanceAgentInfo>>> =
+        std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<InstanceAgentInfo>>();
+        let _ = std::thread::Builder::new()
+            .name("instance-agents-publish".into())
+            .spawn(move || {
+                let mut latest = match rx.recv() {
+                    Ok(agents) => agents,
+                    Err(_) => return,
+                };
+                loop {
+                    while let Ok(next) = rx.try_recv() {
+                        latest = next;
+                    }
+                    if let Err(err) = set_agents(latest) {
+                        log::debug!("could not publish cockpit snapshot: {err:#}");
+                    }
+                    latest = match rx.recv() {
+                        Ok(agents) => agents,
+                        Err(_) => return,
+                    };
+                }
+            });
+        tx
+    });
+    let _ = tx.send(agents);
 }
 
 /// Update this instance's bound identity profile. `None` clears the

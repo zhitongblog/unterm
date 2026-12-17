@@ -112,7 +112,7 @@ struct NextCoreSession {
     snapshot: SessionSnapshot,
     root_pid: Option<u32>,
     master: Mutex<Box<dyn MasterPty + Send>>,
-    child: Mutex<Box<dyn Child + Send + Sync>>,
+    child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     output: Arc<Mutex<String>>,
     screen: Arc<Mutex<NextCoreScreen>>,
@@ -3040,6 +3040,12 @@ impl NextCoreEngine {
     pub fn screen_revision(&self, pane_id: usize) -> Result<u64> {
         runtime::screen_revision(pane_id)
     }
+
+    /// Cheap per-pane state for the Core event watcher: revision and death
+    /// without building snapshots or going through the command queue.
+    pub fn watch_snapshot(&self) -> Vec<crate::SessionWatchSnapshot> {
+        session_snapshots::watch_snapshot()
+    }
 }
 
 impl SessionEngine for NextCoreEngine {
@@ -3123,6 +3129,29 @@ impl ScreenEngine for NextCoreEngine {
 
     fn read_styled_screen(&self, pane_id: usize) -> Result<StyledScreenSnapshot> {
         runtime::read_styled_screen(pane_id)
+    }
+
+    fn read_styled_screen_if_changed(
+        &self,
+        pane_id: usize,
+        since_revision: Option<u64>,
+    ) -> Result<Option<StyledScreenSnapshot>> {
+        if let Some(since) = since_revision {
+            let screen = session_handles::screen_current(pane_id)?;
+            if screen.lock().revision() == since {
+                return Ok(None);
+            }
+        }
+        Ok(Some(Self::read_styled_screen(self, pane_id)?))
+    }
+
+    fn read_pane_pulse(
+        &self,
+        pane_id: usize,
+        since_revision: Option<u64>,
+        tail_rows: usize,
+    ) -> Result<crate::PanePulse> {
+        screen_dispatch::read_pane_pulse(pane_id, since_revision, tail_rows)
     }
 
     fn read_render_frame(

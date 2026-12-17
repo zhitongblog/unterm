@@ -29,50 +29,84 @@ fn parse_state(state: &str) -> Option<AgentState> {
     }
 }
 
-/// Refresh peer-window rows away from paint/input.
-pub fn refresh_peer_statuses(current_instance_id: String) {
-    static REFRESHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if REFRESHING.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        return;
-    }
-    let spawned = std::thread::Builder::new()
-        .name("cockpit-peer-snapshot".to_string())
-        .spawn(move || {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis()
-                .min(i64::MAX as u128) as i64;
-            let peers = unterm_services::server_info::list_live_instances()
-                .into_iter()
-                .filter(|instance| instance.id != current_instance_id)
-                .flat_map(|instance| {
-                    let instance_id = instance.id.clone();
-                    let window_title = instance
-                        .title
-                        .clone()
-                        .unwrap_or_else(|| instance.id.clone());
-                    instance.agents.into_iter().filter_map(move |agent| {
-                        Some(LocatedStatus {
-                            pane_id: agent.pane_id,
-                            instance_id: instance_id.clone(),
-                            window_title: window_title.clone(),
-                            tab_id: agent.tab_id,
-                            agent: agent.agent,
-                            state: parse_state(&agent.state)?,
-                            age_seconds: now.saturating_sub(agent.since_unix_ms).max(0) as u64
-                                / 1000,
-                            task_hint: agent.task_hint,
-                        })
-                    })
+fn compute_peer_statuses(current_instance_id: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis()
+        .min(i64::MAX as u128) as i64;
+    let peers = unterm_services::server_info::list_live_instances()
+        .into_iter()
+        .filter(|instance| instance.id != current_instance_id)
+        .flat_map(|instance| {
+            let instance_id = instance.id.clone();
+            let window_title = instance.title.clone().unwrap_or_else(|| instance.id.clone());
+            instance.agents.into_iter().filter_map(move |agent| {
+                Some(LocatedStatus {
+                    pane_id: agent.pane_id,
+                    instance_id: instance_id.clone(),
+                    window_title: window_title.clone(),
+                    tab_id: agent.tab_id,
+                    agent: agent.agent,
+                    state: parse_state(&agent.state)?,
+                    age_seconds: now.saturating_sub(agent.since_unix_ms).max(0) as u64 / 1000,
+                    task_hint: agent.task_hint,
                 })
-                .collect();
-            *peer_cache().lock() = peers;
-            REFRESHING.store(false, std::sync::atomic::Ordering::Release);
-        });
-    if spawned.is_err() {
-        REFRESHING.store(false, std::sync::atomic::Ordering::Release);
-    }
+            })
+        })
+        .collect();
+    *peer_cache().lock() = peers;
+}
+
+/// Refresh peer-window rows away from paint/input.
+///
+/// A persistent worker coalesces requests and throttles disk scans, instead
+/// of spawning a thread on every cockpit poll.
+pub fn refresh_peer_statuses(current_instance_id: String) {
+    const INTERVAL: std::time::Duration = std::time::Duration::from_millis(1500);
+    static WORKER: std::sync::OnceLock<std::sync::mpsc::Sender<String>> =
+        std::sync::OnceLock::new();
+    let tx = WORKER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let _ = std::thread::Builder::new()
+            .name("cockpit-peer-snapshot".to_string())
+            .spawn(move || {
+                let mut current = match rx.recv() {
+                    Ok(id) => id,
+                    Err(_) => return,
+                };
+                let mut last_run: Option<std::time::Instant> = None;
+                loop {
+                    if let Some(last) = last_run {
+                        let wait = INTERVAL.saturating_sub(last.elapsed());
+                        let deadline = std::time::Instant::now() + wait;
+                        while let Some(remaining) =
+                            deadline.checked_duration_since(std::time::Instant::now())
+                        {
+                            if remaining.is_zero() {
+                                break;
+                            }
+                            match rx.recv_timeout(remaining) {
+                                Ok(id) => current = id,
+                                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                            }
+                        }
+                    }
+                    while let Ok(id) = rx.try_recv() {
+                        current = id;
+                    }
+                    compute_peer_statuses(&current);
+                    last_run = Some(std::time::Instant::now());
+                    current = match rx.recv() {
+                        Ok(id) => id,
+                        Err(_) => return,
+                    };
+                }
+            });
+        tx
+    });
+    let _ = tx.send(current_instance_id);
 }
 
 pub fn peer_statuses() -> Vec<LocatedStatus> {

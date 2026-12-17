@@ -48,6 +48,70 @@ pub(super) fn read_styled_viewport(pane_id: usize) -> Result<StyledScreenSnapsho
     Ok(snapshot)
 }
 
+pub(super) fn read_pane_pulse(
+    pane_id: usize,
+    since_revision: Option<u64>,
+    tail_rows: usize,
+) -> Result<crate::PanePulse> {
+    let started_at = Instant::now();
+    let (screen_handle, activity_handle) = session_handles::screen_activity_current(pane_id)?;
+
+    let pulse = {
+        let screen = screen_handle.lock();
+        let revision = screen.revision();
+        if since_revision == Some(revision) {
+            crate::PanePulse {
+                revision,
+                unchanged: true,
+                bells: screen.bells,
+                notifications: screen.notifications,
+                last_notification: screen.last_notification.clone(),
+                progress: screen.progress,
+                commands: screen.commands,
+                ..crate::PanePulse::default()
+            }
+        } else {
+            let tail: Vec<String> = if screen.held().is_some() {
+                let first_row = screen.viewport_first_row();
+                let (lines, _) = screen.shown_viewport_lines(first_row);
+                lines
+                    .into_iter()
+                    .rev()
+                    .take(tail_rows)
+                    .map(|line| line.cells.iter().map(|cell| cell.ch).collect::<String>())
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect()
+            } else {
+                screen
+                    .snapshot_viewport_lines()
+                    .into_iter()
+                    .rev()
+                    .take(tail_rows)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect()
+            };
+            crate::PanePulse {
+                revision,
+                unchanged: false,
+                tail,
+                bells: screen.bells,
+                notifications: screen.notifications,
+                last_notification: screen.last_notification.clone(),
+                progress: screen.progress,
+                commands: screen.commands,
+            }
+        }
+    };
+    activity_handle
+        .lock()
+        .mark_screen_read(started_at.elapsed());
+    Ok(pulse)
+}
+
 pub(super) fn read_visible_text(pane_id: usize) -> Result<String> {
     Ok(read_plain_viewport(pane_id)?.lines.join("\n"))
 }

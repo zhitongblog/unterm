@@ -56,6 +56,37 @@ pub fn save(state: &LastSession) {
     }
 }
 
+/// Save off the caller's thread, coalescing repeated requests to the latest
+/// state. The periodic `keep_last_session_current` check runs on the GUI
+/// thread and must never wait on serialization or disk IO.
+pub fn save_async(state: LastSession) {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<LastSession>> =
+        std::sync::OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<LastSession>();
+        let _ = std::thread::Builder::new()
+            .name("last-session-save".into())
+            .spawn(move || {
+                let mut latest = match rx.recv() {
+                    Ok(state) => state,
+                    Err(_) => return,
+                };
+                loop {
+                    while let Ok(next) = rx.try_recv() {
+                        latest = next;
+                    }
+                    save(&latest);
+                    latest = match rx.recv() {
+                        Ok(state) => state,
+                        Err(_) => return,
+                    };
+                }
+            });
+        tx
+    });
+    let _ = tx.send(state);
+}
+
 fn save_to(path: &std::path::Path, state: &LastSession) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);

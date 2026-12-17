@@ -2233,30 +2233,29 @@ impl App {
         // scrollbar and keyboard focus behind when another pane is clicked.
         let session_id = self.focused_session();
         self.engine.set_primary_pane(session_id);
+        let visible_panes: Vec<usize> = if placements.is_empty() {
+            if session_id == 0 {
+                Vec::new()
+            } else {
+                vec![session_id]
+            }
+        } else {
+            placements
+                .iter()
+                .map(|placement| placement.session_id)
+                .collect()
+        };
+        self.engine.set_visible_panes(&visible_panes);
         // The very number `needs_redraw` compares, read before any screen
         // is fetched so an update landing mid-draw still earns its frame.
         // This used to record a sum of per-pane snapshot revisions instead
         // — a different counter than the one compared, never equal in Core
         // mode — and every idle tick redrew the whole window forever: the
         // chronic 90%-CPU "GUI 卡" was this one line of double bookkeeping.
-        let generation = {
-            let panes: Vec<usize> = if placements.is_empty() {
-                if session_id == 0 {
-                    Vec::new()
-                } else {
-                    vec![session_id]
-                }
-            } else {
-                placements
-                    .iter()
-                    .map(|placement| placement.session_id)
-                    .collect()
-            };
-            if panes.is_empty() {
-                0
-            } else {
-                self.engine.render_generation(&panes)
-            }
+        let generation = if visible_panes.is_empty() {
+            0
+        } else {
+            self.engine.render_generation(&visible_panes)
         };
 
         let mut quads = unterm_render::quads::FrameQuads::default();
@@ -2372,7 +2371,7 @@ impl App {
         let mut screen_blink = (false, false);
         let mut terminal_has_content = false;
         for placement in &placements {
-            let Ok(snapshot) = self.engine.read_styled_screen(placement.session_id) else {
+            let Ok(snapshot) = self.engine.styled_screen(placement.session_id) else {
                 continue;
             };
             // The screen can be bigger than the space it is drawn in for a
@@ -2380,8 +2379,11 @@ impl App {
             // and nothing below stops at the pane's edge on its own. Unclipped,
             // those rows land on the status bar and those columns on the pane
             // beside it.
-            let snapshot = crate::terminal::clip_to_grid(&snapshot, placement.cols, placement.rows)
-                .unwrap_or(snapshot);
+            let snapshot = match crate::terminal::clip_to_grid(&snapshot, placement.cols, placement.rows)
+            {
+                Some(clipped) => std::sync::Arc::new(clipped),
+                None => snapshot,
+            };
             let background_start = quads.backgrounds.len();
             let glyph_start = quads.glyphs.len();
             let image_start = quads.inline_images.len();
@@ -2435,7 +2437,7 @@ impl App {
         }
         if placements.is_empty() {
             if session_id != 0 {
-                let Ok(snapshot) = self.engine.read_styled_screen(session_id) else {
+                let Ok(snapshot) = self.engine.styled_screen(session_id) else {
                     return;
                 };
                 self.window.mouse_modes = snapshot.mouse;
@@ -2685,7 +2687,7 @@ impl App {
         let Some((session_id, _left, track_top, track)) = self.active_pane_scrollbar() else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(session_id) else {
             return;
         };
         let total = snapshot.scrollback_rows + snapshot.rows;
@@ -3155,7 +3157,7 @@ impl App {
         let Some(live) = self.window.state.as_ref() else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(live.session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(live.session_id) else {
             return;
         };
 
@@ -3206,7 +3208,7 @@ impl App {
         if fresh {
             return;
         }
-        if let Err(err) = unterm_engine::SessionEngine::set_cell_pixel_size(&self.engine, size.0, size.1) {
+        if let Err(err) = self.engine.report_cell_size_async(size.0, size.1) {
             // An older Core does not know the method.
             log::debug!("could not report the cell size: {err:#}");
         }
@@ -3233,7 +3235,7 @@ impl App {
         if fresh {
             return;
         }
-        match unterm_engine::SessionEngine::set_terminal_colors(&self.engine, colors) {
+        match self.engine.report_terminal_colors_async(colors) {
             Ok(()) => self.colors_reported = Some((colors, std::time::Instant::now())),
             // An older Core does not know the method; try again later rather
             // than every tick.
@@ -4210,7 +4212,7 @@ impl App {
         let Some(pane_id) = self.window.tabs.active_pane(tab_id) else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(pane_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(pane_id) else {
             return;
         };
         let mut tail: Vec<String> = snapshot
@@ -6065,7 +6067,7 @@ impl App {
         let Some((session_id, left, track_top, track)) = self.active_pane_scrollbar() else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(session_id) else {
             return;
         };
 
@@ -6183,7 +6185,7 @@ impl App {
         // Only the check that a window exists; the geometry below is the App's.
         self.window.state.as_ref()?;
         let session_id = self.focused_session();
-        let snapshot = self.engine.read_styled_screen(session_id).ok()?;
+        let snapshot = self.engine.styled_screen(session_id).ok()?;
         if !snapshot.cursor.visible {
             return None;
         }
@@ -6254,7 +6256,7 @@ impl App {
     fn hovered_link(&self) -> Option<(crate::links::Link, (f32, f32))> {
         let live = self.window.state.as_ref()?;
         let session_id = self.pane_under_pointer().unwrap_or(live.session_id);
-        let snapshot = self.engine.read_styled_screen(session_id).ok()?;
+        let snapshot = self.engine.styled_screen(session_id).ok()?;
         let metrics = self.window.font.metrics();
         let origin = self.session_origin(session_id);
         let (x, y) = (
@@ -6287,7 +6289,7 @@ impl App {
         // The viewport's top row, so a selection made while scrolled back stays
         // on the text it was made on rather than on whatever is there later.
         let top = session_id
-            .and_then(|session_id| self.engine.read_styled_screen(session_id).ok())
+            .and_then(|session_id| self.engine.styled_screen(session_id).ok())
             .map(|snapshot| snapshot.lines.first().map(|line| line.row).unwrap_or(0))
             .unwrap_or(0);
 
@@ -6321,7 +6323,7 @@ impl App {
         let Some(live) = self.window.state.as_ref() else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(live.session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(live.session_id) else {
             return;
         };
 
@@ -6347,7 +6349,7 @@ impl App {
     /// The columns of the non-space run around a column, on one grid row.
     fn word_bounds_at(&self, row: i64, column: usize) -> Option<(usize, usize)> {
         let live = self.window.state.as_ref()?;
-        let snapshot = self.engine.read_styled_screen(live.session_id).ok()?;
+        let snapshot = self.engine.styled_screen(live.session_id).ok()?;
         let line = snapshot.lines.iter().find(|line| line.row == row)?;
         let chars: Vec<char> = selection_row_text(&line.cells).chars().collect();
         if chars.is_empty() {
@@ -6389,7 +6391,7 @@ impl App {
         let Some(live) = self.window.state.as_ref() else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(live.session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(live.session_id) else {
             return;
         };
         let width = snapshot.cols.max(1);
@@ -6446,7 +6448,7 @@ impl App {
                 let cols = self
                     .window.state
                     .as_ref()
-                    .and_then(|live| self.engine.read_styled_screen(live.session_id).ok())
+                    .and_then(|live| self.engine.styled_screen(live.session_id).ok())
                     .map_or(1, |snapshot| snapshot.cols.max(1));
                 if forward {
                     (
@@ -6585,7 +6587,7 @@ impl App {
             Action::ScrollPageUp | Action::ScrollPageDown => {
                 let rows = self
                     .engine
-                    .read_styled_screen(session_id)
+                    .styled_screen(session_id)
                     .map(|snapshot| snapshot.rows)
                     .unwrap_or(24);
                 let page = crate::scroll::lines_for_page(rows);
@@ -7000,7 +7002,7 @@ impl App {
         let Some((_input, ghost)) = unterm_services::ghost_text::current_ghost(pane as u64) else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(pane) else {
+        let Ok(snapshot) = self.engine.styled_screen(pane) else {
             return;
         };
         if !snapshot.cursor.visible {
@@ -7141,7 +7143,7 @@ impl App {
         for session in sessions {
             let asked = self
                 .engine
-                .read_styled_screen(session.id)
+                .styled_screen(session.id)
                 .map(|snapshot| snapshot.focus_reporting)
                 .unwrap_or(false);
             if asked {
@@ -7222,6 +7224,8 @@ impl App {
         let active_pane = self.focused_session();
         let pane_ids: Vec<u64> = sessions.iter().map(|session| session.id as u64).collect();
         let mut announcements: Vec<(u64, String)> = Vec::new();
+        let mut screen_tails: std::collections::HashMap<usize, Vec<String>> =
+            std::collections::HashMap::new();
         for session in &sessions {
             // Schedule process/manifest detection for the focused pane at normal
             // cadence and background panes at a gentler 10s cadence.
@@ -7270,6 +7274,7 @@ impl App {
                 continue;
             }
             let tail = pulse.tail.clone();
+            screen_tails.insert(session.id, tail.clone());
             if notice.revision != 0
                 && notice.revision != pulse.revision
                 && session.id != active_pane
@@ -7379,13 +7384,10 @@ impl App {
                 if status.last_signal == "process"
                     && status.state == unterm_services::cockpit::status::AgentState::Working
                 {
-                    if let Ok(pulse) =
-                        self.engine
-                            .read_pane_pulse(session.id, None, COCKPIT_TAIL_ROWS)
-                    {
+                    if let Some(tail) = screen_tails.get(&session.id) {
                         unterm_services::cockpit::status::on_screen_tail(
                             session.id as u64,
-                            &pulse.tail,
+                            tail,
                         );
                     }
                     unterm_services::cockpit::status::on_title_change(
@@ -7480,13 +7482,7 @@ impl App {
                 task_hint: status.task_hint.clone(),
             })
             .collect();
-        let _ = std::thread::Builder::new()
-            .name("cockpit-instance-publish".to_string())
-            .spawn(move || {
-                if let Err(err) = unterm_services::server_info::set_agents(agents) {
-                    log::debug!("could not publish cockpit snapshot: {err:#}");
-                }
-            });
+        unterm_services::server_info::publish_agents_async(agents);
 
         let current_instance =
             unterm_services::server_info::current_instance_id().unwrap_or_default();
@@ -8178,7 +8174,7 @@ impl App {
         let Some(selection) = self.current_selection() else {
             return false;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(pane) else {
+        let Ok(snapshot) = self.engine.styled_screen(pane) else {
             return false;
         };
         let modes = self.engine.pane_modes(pane).unwrap_or_default();
@@ -8215,7 +8211,7 @@ impl App {
         pane: usize,
         target: unterm_engine::next_core::selection::SelectionPoint,
     ) {
-        let Ok(snapshot) = self.engine.read_styled_screen(pane) else {
+        let Ok(snapshot) = self.engine.styled_screen(pane) else {
             return;
         };
         let modes = self.engine.pane_modes(pane).unwrap_or_default();
@@ -8407,7 +8403,7 @@ impl App {
         let selected_tail: Vec<String> = rows
             .get(self.window.inbox_selected)
             .filter(|row| row.instance_id.is_empty() || row.instance_id == here)
-            .and_then(|row| self.engine.read_styled_screen(row.pane_id as usize).ok())
+            .and_then(|row| self.engine.styled_screen(row.pane_id as usize).ok())
             .map(|snapshot| {
                 let mut tail: Vec<String> = snapshot
                     .lines
@@ -8717,7 +8713,7 @@ impl App {
         let selected_tail_len = rows
             .get(self.window.inbox_selected)
             .filter(|row| row.instance_id.is_empty() || row.instance_id == here)
-            .and_then(|row| self.engine.read_styled_screen(row.pane_id as usize).ok())
+            .and_then(|row| self.engine.styled_screen(row.pane_id as usize).ok())
             .map(|snapshot| {
                 snapshot
                     .lines
@@ -8814,7 +8810,7 @@ impl App {
         let Some(live) = self.window.state.as_ref() else {
             return;
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(live.session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(live.session_id) else {
             return;
         };
         let found = crate::copy_mode::labelled(&snapshot.lines);
@@ -8938,7 +8934,7 @@ impl App {
                 let lines: Vec<String> = self
                     .window.state
                     .as_ref()
-                    .and_then(|live| self.engine.read_styled_screen(live.session_id).ok())
+                    .and_then(|live| self.engine.styled_screen(live.session_id).ok())
                     .map(|snapshot| {
                         snapshot
                             .lines
@@ -8970,7 +8966,7 @@ impl App {
     fn line_text(&self, row: usize) -> String {
         self.window.state
             .as_ref()
-            .and_then(|live| self.engine.read_styled_screen(live.session_id).ok())
+            .and_then(|live| self.engine.styled_screen(live.session_id).ok())
             .and_then(|snapshot| {
                 snapshot
                     .lines
@@ -8985,7 +8981,7 @@ impl App {
         let Some(live) = self.window.state.as_ref() else {
             return (0, Vec::new());
         };
-        let Ok(snapshot) = self.engine.read_styled_screen(live.session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(live.session_id) else {
             return (0, Vec::new());
         };
         let widths = snapshot
@@ -9007,7 +9003,7 @@ impl App {
     /// The text copy mode has selected.
     fn copy_mode_selection(&self, mode: &crate::copy_mode::CopyMode) -> Option<String> {
         let live = self.window.state.as_ref()?;
-        let snapshot = self.engine.read_styled_screen(live.session_id).ok()?;
+        let snapshot = self.engine.styled_screen(live.session_id).ok()?;
         let ((start_row, start_col), (end_row, end_col)) = mode.selection()?;
         let last = snapshot.lines.len().saturating_sub(1);
 
@@ -9925,7 +9921,7 @@ impl App {
             return;
         };
         if self.last_session_written.as_ref() != Some(&state) {
-            crate::session_restore::save(&state);
+            crate::session_restore::save_async(state.clone());
             self.last_session_written = Some(state);
         }
     }
@@ -16141,7 +16137,7 @@ impl App {
             return;
         }
         let session_id = self.focused_session();
-        let Ok(snapshot) = self.engine.read_styled_screen(session_id) else {
+        let Ok(snapshot) = self.engine.styled_screen(session_id) else {
             return;
         };
         let top_row = snapshot.lines.first().map(|line| line.row).unwrap_or(0);
@@ -16353,7 +16349,7 @@ impl App {
         // This process's own instance, not the machine's active one: with two
         // windows open, `read()` answers for whichever registered last, and
         // both titles claim to be it.
-        let instance = unterm_services::server_info::read_current().id;
+        let instance = unterm_services::server_info::current_instance_id().unwrap_or_default();
         let instance = if instance.is_empty() {
             String::new()
         } else {
@@ -16447,7 +16443,7 @@ impl App {
             ));
         }
         let live = self.window.state.as_ref()?;
-        let snapshot = self.engine.read_styled_screen(live.session_id).ok()?;
+        let snapshot = self.engine.styled_screen(live.session_id).ok()?;
         let placement = self
             .placements()
             .into_iter()

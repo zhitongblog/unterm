@@ -1,20 +1,18 @@
 use super::super::session_snapshots;
-use super::{command::RuntimeCommand, with_current_mut};
+use super::command::RuntimeCommand;
 use crate::SessionSnapshot;
 use anyhow::{bail, Result};
 
 pub(in crate::next_core) fn execute_list(command: RuntimeCommand) -> Result<Vec<SessionSnapshot>> {
     match command {
-        RuntimeCommand::ListSessions => Ok(with_current_mut(session_snapshots::list)),
+        RuntimeCommand::ListSessions => Ok(session_snapshots::list_current()),
         _ => bail!("runtime session query executor expected list-sessions command"),
     }
 }
 
 pub(in crate::next_core) fn execute_get(command: RuntimeCommand) -> Result<SessionSnapshot> {
     match command {
-        RuntimeCommand::GetSession { pane_id } => {
-            with_current_mut(|state| session_snapshots::get(state, pane_id))
-        }
+        RuntimeCommand::GetSession { pane_id } => session_snapshots::get_current(pane_id),
         _ => bail!("runtime session query executor expected get-session command"),
     }
 }

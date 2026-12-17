@@ -30,6 +30,10 @@ impl SessionRegistry {
         self.sessions.len()
     }
 
+    fn iter(&self) -> impl Iterator<Item = &NextCoreSession> {
+        self.sessions.iter()
+    }
+
     fn iter_mut(&mut self) -> impl Iterator<Item = &mut NextCoreSession> {
         self.sessions.iter_mut()
     }
@@ -121,6 +125,15 @@ pub(super) fn for_each_session_mut(
     mut visit: impl FnMut(&mut NextCoreSession),
 ) {
     for session in state.registry.iter_mut() {
+        visit(session);
+    }
+}
+
+pub(super) fn for_each_session(
+    state: &NextCoreRuntime,
+    mut visit: impl FnMut(&NextCoreSession),
+) {
+    for session in state.registry.iter() {
         visit(session);
     }
 }

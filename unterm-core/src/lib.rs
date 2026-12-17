@@ -711,12 +711,8 @@ fn watch_engine_events(
         // A drain that was asked to finish the job: once the sessions
         // it was told to let run have ended, there is nothing left to
         // stay alive for.
-        if exit_when_idle.load(Ordering::Acquire)
-            && engine
-                .list_sessions()
-                .map(|sessions| sessions.is_empty())
-                .unwrap_or(false)
-        {
+        let watch = engine.watch_snapshot();
+        if exit_when_idle.load(Ordering::Acquire) && watch.is_empty() {
             running.store(false, Ordering::Release);
             break;
         }
@@ -725,11 +721,11 @@ fn watch_engine_events(
         // gated on subscriber presence: gating would race a subscriber
         // arriving between the check and a session appearing, and lose
         // that session's created event for good.
-        if let Ok(sessions) = engine.list_sessions() {
-            let mut seen = std::collections::HashSet::new();
-            for session in &sessions {
+        {
+            let mut seen = std::collections::HashSet::with_capacity(watch.len());
+            for session in &watch {
                 seen.insert(session.id);
-                let revision = engine.screen_revision(session.id).unwrap_or(0);
+                let revision = session.revision;
                 match known.get(&session.id) {
                     None => {
                         known.insert(session.id, (session.is_dead, revision));
@@ -1226,15 +1222,19 @@ fn dispatch_inner(
                 .params
                 .get("since_revision")
                 .and_then(|v| v.as_u64());
-            // The engine read costs microseconds; what a stale caller
-            // must not pay is serializing 4800 styled cells for a frame
-            // it already has. Compare revisions server-side and send a
-            // small envelope instead.
-            let screen = engine.read_styled_screen(pane_id)?;
-            let body = if since_revision == Some(screen.revision) {
-                serde_json::json!({"unchanged": true, "revision": screen.revision, "screen": null})
-            } else {
-                serde_json::json!({"unchanged": false, "revision": screen.revision, "screen": screen})
+            // A stale caller must not pay for building or serializing
+            // 4800 styled cells for a frame it already has.
+            let body = match engine.read_styled_screen_if_changed(pane_id, since_revision)? {
+                None => serde_json::json!({
+                    "unchanged": true,
+                    "revision": since_revision.unwrap_or_default(),
+                    "screen": null,
+                }),
+                Some(screen) => serde_json::json!({
+                    "unchanged": false,
+                    "revision": screen.revision,
+                    "screen": screen,
+                }),
             };
             serde_json::to_string(&response_ok(id, body))?
         }
@@ -1252,8 +1252,7 @@ fn dispatch_inner(
             // Built here rather than at the caller: the point is that the
             // cells never cross the socket. A pane whose revision has not
             // moved sends an empty envelope.
-            let screen = engine.read_styled_screen(pane_id)?;
-            let pulse = unterm_engine::PanePulse::from_snapshot(&screen, since_revision, tail_rows);
+            let pulse = engine.read_pane_pulse(pane_id, since_revision, tail_rows)?;
             serde_json::to_string(&response_ok(id, pulse))?
         }
         "session.visible_text" => {
@@ -2915,7 +2914,7 @@ pub struct FrameCache {
 }
 
 struct FrameCacheInner {
-    frames: std::sync::RwLock<std::collections::HashMap<usize, StyledScreenSnapshot>>,
+    frames: std::sync::RwLock<std::collections::HashMap<usize, Arc<StyledScreenSnapshot>>>,
     sessions: std::sync::RwLock<Vec<SessionSnapshot>>,
     sessions_refreshed_at: std::sync::Mutex<Option<std::time::Instant>>,
     /// The pane currently focused in the window (`0` when unknown). Focused
@@ -2925,6 +2924,14 @@ struct FrameCacheInner {
     primary_pane: std::sync::atomic::AtomicUsize,
     last_refreshed_at: std::sync::Mutex<std::collections::HashMap<usize, std::time::Instant>>,
     deferred_panes: std::sync::Mutex<std::collections::HashSet<usize>>,
+    /// Panes currently on screen (the focused tab's splits). Empty means no
+    /// visibility hint has been reported yet, so every pane counts as visible.
+    /// Panes outside the hint are hidden tabs and refresh at a slow cadence
+    /// instead of competing with the active terminal for Core RPCs.
+    visible_panes: std::sync::Mutex<std::collections::HashSet<usize>>,
+    /// Refreshes requested by the GUI thread; drained by the worker so focus
+    /// changes and startup never perform a synchronous IPC fetch on paint.
+    pending_refresh: std::sync::Mutex<std::collections::HashSet<usize>>,
     generation: std::sync::atomic::AtomicU64,
     stopping: AtomicBool,
     /// False once the event feed ends for a reason other than being
@@ -2947,7 +2954,11 @@ struct FrameCacheInner {
 }
 
 impl FrameCacheInner {
-    const BACKGROUND_BATCH_WINDOW: Duration = Duration::from_millis(48);
+    /// Visible split panes that are not focused coalesce bursts to this window.
+    const BACKGROUND_BATCH_WINDOW: Duration = Duration::from_millis(96);
+    /// Panes belonging to hidden tabs refresh at a slow cadence so their
+    /// background output cannot keep the Core/GUI busy.
+    const HIDDEN_BATCH_WINDOW: Duration = Duration::from_millis(800);
 
     fn refresh(&self, pane_id: usize) {
         self.deferred_panes
@@ -2962,22 +2973,49 @@ impl FrameCacheInner {
             .map(|screen| screen.revision);
         // A pane can die between the event and this fetch; that is the
         // close event's job to clean up, not an error worth surfacing.
-        if let Ok(Some(screen)) = self.client.styled_frame(pane_id, since) {
-            self.frames
-                .write()
-                .expect("frame cache lock poisoned")
-                .insert(pane_id, screen);
-            self.last_refreshed_at
-                .lock()
-                .expect("frame cache timer lock poisoned")
-                .insert(pane_id, std::time::Instant::now());
-            self.bump();
+        match self.client.styled_frame(pane_id, since) {
+            Ok(Some(screen)) => {
+                self.frames
+                    .write()
+                    .expect("frame cache lock poisoned")
+                    .insert(pane_id, Arc::new(screen));
+                self.last_refreshed_at
+                    .lock()
+                    .expect("frame cache timer lock poisoned")
+                    .insert(pane_id, std::time::Instant::now());
+                self.bump();
+            }
+            // The Core says our copy is already current. Record the check so
+            // a stale coalesced event does not immediately refetch in a loop.
+            Ok(None) => {
+                self.last_refreshed_at
+                    .lock()
+                    .expect("frame cache timer lock poisoned")
+                    .insert(pane_id, std::time::Instant::now());
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn refresh_window(&self, pane_id: usize) -> Duration {
+        let primary = self.primary_pane.load(std::sync::atomic::Ordering::Acquire);
+        if primary == 0 || primary == pane_id {
+            return Duration::ZERO;
+        }
+        let visible = self
+            .visible_panes
+            .lock()
+            .expect("frame cache visibility lock poisoned");
+        if visible.is_empty() || visible.contains(&pane_id) {
+            Self::BACKGROUND_BATCH_WINDOW
+        } else {
+            Self::HIDDEN_BATCH_WINDOW
         }
     }
 
     fn refresh_adaptive(&self, pane_id: usize) {
-        let primary = self.primary_pane.load(std::sync::atomic::Ordering::Acquire);
-        if primary == 0 || primary == pane_id {
+        let window = self.refresh_window(pane_id);
+        if window.is_zero() {
             self.refresh(pane_id);
             return;
         }
@@ -2986,7 +3024,7 @@ impl FrameCacheInner {
             .lock()
             .expect("frame cache timer lock poisoned")
             .get(&pane_id)
-            .is_some_and(|at| at.elapsed() < Self::BACKGROUND_BATCH_WINDOW);
+            .is_some_and(|at| at.elapsed() < window);
         if recently_refreshed {
             self.deferred_panes
                 .lock()
@@ -3006,16 +3044,76 @@ impl FrameCacheInner {
             .copied()
             .collect();
         for pane_id in deferred {
+            let window = self.refresh_window(pane_id);
             let due = self
                 .last_refreshed_at
                 .lock()
                 .expect("frame cache timer lock poisoned")
                 .get(&pane_id)
-                .map_or(true, |at| at.elapsed() >= Self::BACKGROUND_BATCH_WINDOW);
+                .map_or(true, |at| at.elapsed() >= window);
             if due {
                 self.refresh(pane_id);
             }
         }
+    }
+
+    fn request_refresh(&self, pane_id: usize) {
+        if pane_id != 0 {
+            self.pending_refresh
+                .lock()
+                .expect("frame cache pending lock poisoned")
+                .insert(pane_id);
+        }
+    }
+
+    fn flush_pending_refreshes(&self) {
+        let pending: Vec<usize> = {
+            let mut lock = self
+                .pending_refresh
+                .lock()
+                .expect("frame cache pending lock poisoned");
+            std::mem::take(&mut *lock).into_iter().collect()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let primary = self.primary_pane.load(std::sync::atomic::Ordering::Acquire);
+        let mut pending = pending;
+        pending.sort_by_key(|pane_id| u8::from(*pane_id != primary));
+        for pane_id in pending {
+            self.refresh(pane_id);
+        }
+    }
+
+    fn apply_batch(&self, batch: EventBatch) {
+        for pane_id in batch.closed {
+            self.evict(pane_id);
+        }
+        let primary = self.primary_pane.load(std::sync::atomic::Ordering::Acquire);
+        let mut updates: Vec<(usize, Option<u64>)> = batch.updates.into_iter().collect();
+        // The focused pane's refresh goes first so its frame is never stuck
+        // behind background panes in the same burst.
+        updates.sort_by_key(|(pane_id, _)| u8::from(*pane_id != primary));
+        for (pane_id, revision) in updates {
+            if let Some(revision) = revision {
+                let cached = self
+                    .frames
+                    .read()
+                    .expect("frame cache lock poisoned")
+                    .get(&pane_id)
+                    .map(|screen| screen.revision);
+                if cached.is_some_and(|cached| cached >= revision) {
+                    continue;
+                }
+            }
+            self.refresh_adaptive(pane_id);
+        }
+        if batch.refresh_sessions {
+            self.refresh_sessions();
+        } else if batch.had_screen_update {
+            self.refresh_sessions_if_older_than(Duration::from_millis(1200));
+        }
+        self.flush_due_deferred();
     }
 
     fn refresh_sessions(&self) {
@@ -3118,6 +3216,54 @@ impl FrameCacheInner {
     }
 }
 
+#[derive(Default)]
+struct EventBatch {
+    /// Latest revision per pane; `None` forces a refresh (new session).
+    updates: std::collections::HashMap<usize, Option<u64>>,
+    closed: Vec<usize>,
+    refresh_sessions: bool,
+    had_screen_update: bool,
+}
+
+impl EventBatch {
+    fn absorb(&mut self, event: CoreEvent) {
+        match event {
+            CoreEvent::SessionCreated { pane_id } => {
+                self.updates.insert(pane_id, None);
+                self.refresh_sessions = true;
+            }
+            CoreEvent::ScreenUpdated { pane_id, revision } => {
+                self.had_screen_update = true;
+                if self.closed.contains(&pane_id) {
+                    return;
+                }
+                match self.updates.get_mut(&pane_id) {
+                    Some(Some(existing)) => *existing = revision,
+                    Some(None) => {}
+                    None => {
+                        self.updates.insert(pane_id, Some(revision));
+                    }
+                }
+            }
+            CoreEvent::SessionClosed { pane_id } => {
+                self.updates.remove(&pane_id);
+                if !self.closed.contains(&pane_id) {
+                    self.closed.push(pane_id);
+                }
+                self.refresh_sessions = true;
+            }
+            CoreEvent::SessionDead { .. } => self.refresh_sessions = true,
+            CoreEvent::Draining => {}
+        }
+    }
+}
+
+/// How long the cache worker blocks between checking stop flags, deferred
+/// refreshes and visibility changes.
+const EVENT_READ_TIMEOUT: Duration = Duration::from_millis(50);
+/// Brief drain window after an event so a burst becomes one batched refresh.
+const EVENT_DRAIN_TIMEOUT: Duration = Duration::from_millis(1);
+
 /// Keep looking for a Core to subscribe to, until one answers or this
 /// cache is dropped.
 ///
@@ -3131,7 +3277,7 @@ fn reconnect_events(inner: &FrameCacheInner) -> Option<CoreEventStream> {
         if let Ok(info) = ensure_running() {
             if let Ok(feed) = CoreEventStream::connect(&info.endpoint, &info.token) {
                 if feed
-                    .set_read_timeout(Some(Duration::from_millis(200)))
+                    .set_read_timeout(Some(EVENT_READ_TIMEOUT))
                     .is_ok()
                 {
                     log::warn!("unterm-core event feed re-established (pid {})", info.pid);
@@ -3151,6 +3297,29 @@ fn reconnect_events(inner: &FrameCacheInner) -> Option<CoreEventStream> {
         backoff = (backoff * 2).min(Duration::from_secs(1));
     }
     None
+}
+
+fn recover_feed(inner: &FrameCacheInner, events: &mut CoreEventStream) -> bool {
+    if inner.stopping.load(Ordering::Acquire) {
+        return false;
+    }
+    inner.live.store(false, Ordering::Release);
+    inner.bump();
+    match reconnect_events(inner) {
+        Some(feed) => {
+            *events = feed;
+            // The old panes died with the old Core. Adopt whatever the new
+            // one has instead of leaving corpses in the cache.
+            inner.adopt_current_sessions();
+            inner.live.store(true, Ordering::Release);
+            // Announced after the cache is already consistent, so a reader
+            // woken by this never sees the half-adopted state.
+            inner.epoch.fetch_add(1, Ordering::AcqRel);
+            inner.bump();
+            true
+        }
+        None => false,
+    }
 }
 
 impl FrameCache {
@@ -3181,7 +3350,7 @@ impl FrameCache {
         let mut events = CoreEventStream::connect(address, token)?;
         // The worker must notice `stopping` even when the feed is
         // quiet; the buffered framing keeps timed-out reads lossless.
-        events.set_read_timeout(Some(Duration::from_millis(200)))?;
+        events.set_read_timeout(Some(EVENT_READ_TIMEOUT))?;
         let inner = Arc::new(FrameCacheInner {
             frames: std::sync::RwLock::new(std::collections::HashMap::new()),
             sessions: std::sync::RwLock::new(Vec::new()),
@@ -3189,6 +3358,8 @@ impl FrameCache {
             primary_pane: std::sync::atomic::AtomicUsize::new(0),
             last_refreshed_at: std::sync::Mutex::new(std::collections::HashMap::new()),
             deferred_panes: std::sync::Mutex::new(std::collections::HashSet::new()),
+            visible_panes: std::sync::Mutex::new(std::collections::HashSet::new()),
+            pending_refresh: std::sync::Mutex::new(std::collections::HashSet::new()),
             generation: std::sync::atomic::AtomicU64::new(0),
             stopping: AtomicBool::new(false),
             live: AtomicBool::new(true),
@@ -3217,61 +3388,53 @@ impl FrameCache {
                 if worker_inner.stopping.load(Ordering::Acquire) {
                     break;
                 }
-                match events.next_event() {
-                    Ok(Some(CoreEvent::SessionCreated { pane_id })) => {
-                        worker_inner.refresh(pane_id);
-                        worker_inner.refresh_sessions();
-                    }
-                    Ok(Some(CoreEvent::ScreenUpdated { pane_id, .. })) => {
-                        worker_inner.refresh_adaptive(pane_id);
-                        worker_inner.flush_due_deferred();
-                        worker_inner.refresh_sessions_if_older_than(Duration::from_millis(1200));
-                    }
-                    Ok(Some(CoreEvent::SessionClosed { pane_id })) => {
-                        worker_inner.evict(pane_id);
-                        worker_inner.refresh_sessions();
-                    }
-                    Ok(Some(CoreEvent::SessionDead { .. })) => {
-                        worker_inner.refresh_sessions();
-                    }
-                    Ok(Some(CoreEvent::Draining)) => {}
-                    // A read timeout is the loop's own heartbeat, not
-                    // a failure: it is how this thread gets to check
-                    // whether it has been asked to stop. It has to be
-                    // matched before the catch-all below, or an idle
-                    // feed reads as a dead Core within 200ms.
+                worker_inner.flush_pending_refreshes();
+                let first = match events.next_event() {
+                    Ok(Some(event)) => event,
+                    // A read timeout is the loop's own heartbeat, not a
+                    // failure: it is how this thread gets to check whether
+                    // it has been asked to stop and flush deferred panes.
                     Err(err) if is_timeout_error(&err) => {
                         worker_inner.flush_due_deferred();
                         worker_inner.refresh_sessions_if_older_than(Duration::from_millis(800));
                         continue;
                     }
-                    // The feed ended without being asked to. The Core
-                    // is gone -- say so at once, rather than letting the
-                    // last frames sit there looking like a live
-                    // terminal, and then go looking for its replacement.
+                    // The feed ended without being asked to. The Core is
+                    // gone -- say so at once, then go looking for its
+                    // replacement.
                     Ok(None) | Err(_) => {
-                        if worker_inner.stopping.load(Ordering::Acquire) {
+                        if !recover_feed(&worker_inner, &mut events) {
                             break;
                         }
-                        worker_inner.live.store(false, Ordering::Release);
-                        worker_inner.bump();
-                        match reconnect_events(&worker_inner) {
-                            Some(feed) => {
-                                events = feed;
-                                // The old panes died with the old Core.
-                                // Adopt whatever the new one has instead
-                                // of leaving corpses in the cache.
-                                worker_inner.adopt_current_sessions();
-                                worker_inner.live.store(true, Ordering::Release);
-                                // Announced after the cache is already
-                                // consistent, so a reader woken by this
-                                // never sees the half-adopted state.
-                                worker_inner.epoch.fetch_add(1, Ordering::AcqRel);
-                                worker_inner.bump();
-                            }
-                            None => break,
+                        continue;
+                    }
+                };
+                let mut batch = EventBatch::default();
+                batch.absorb(first);
+                // Drain everything already queued into one coherent batch:
+                // rapid revisions of the same pane collapse to the latest,
+                // and a tick of output from many agents becomes one refresh
+                // per pane instead of one per event.
+                let _ = events.set_read_timeout(Some(EVENT_DRAIN_TIMEOUT));
+                let mut feed_lost = false;
+                loop {
+                    match events.next_event() {
+                        Ok(Some(event)) => batch.absorb(event),
+                        Ok(None) => {
+                            feed_lost = true;
+                            break;
+                        }
+                        Err(err) if is_timeout_error(&err) => break,
+                        Err(_) => {
+                            feed_lost = true;
+                            break;
                         }
                     }
+                }
+                let _ = events.set_read_timeout(Some(EVENT_READ_TIMEOUT));
+                worker_inner.apply_batch(batch);
+                if feed_lost && !recover_feed(&worker_inner, &mut events) {
+                    break;
                 }
             })
             .expect("spawn frame cache worker");
@@ -3285,12 +3448,38 @@ impl FrameCache {
     /// miss (unknown pane) — the caller decides whether to fall back
     /// to a direct fetch.
     pub fn styled_screen(&self, pane_id: usize) -> Option<StyledScreenSnapshot> {
+        self.styled_screen_arc(pane_id).map(|screen| (*screen).clone())
+    }
+
+    /// Shared handle to the cached screen. Renderers borrow this instead of
+    /// cloning the whole styled grid on every read.
+    pub fn styled_screen_arc(&self, pane_id: usize) -> Option<Arc<StyledScreenSnapshot>> {
         self.inner
             .frames
             .read()
             .expect("frame cache lock poisoned")
             .get(&pane_id)
             .cloned()
+    }
+
+    /// Build a pulse from the cached frame without cloning the full screen.
+    pub fn pane_pulse(
+        &self,
+        pane_id: usize,
+        since_revision: Option<u64>,
+        tail_rows: usize,
+    ) -> Option<unterm_engine::PanePulse> {
+        let frames = self
+            .inner
+            .frames
+            .read()
+            .expect("frame cache lock poisoned");
+        let screen = frames.get(&pane_id)?;
+        Some(unterm_engine::PanePulse::from_snapshot(
+            screen,
+            since_revision,
+            tail_rows,
+        ))
     }
 
     /// Check whether the cached viewport is already at the bottom without
@@ -3339,13 +3528,13 @@ impl FrameCache {
         self.inner.evict(pane_id);
     }
 
-    /// Refresh one pane immediately, bypassing the event-feed cadence.
+    /// Ask the worker to refresh one pane, bypassing the event-feed cadence.
     ///
-    /// Startup is the only caller today: the Core event watcher can be in its
-    /// no-subscriber sleep when the first window appears, and waiting for that
-    /// sleep makes the first prompt look slower than the shell actually is.
+    /// Asynchronous on purpose: callers are on the GUI thread and must not
+    /// block on a Core RPC. The worker drains pending requests within its
+    /// event-loop heartbeat and bumps the generation when the frame lands.
     pub fn refresh_pane(&self, pane_id: usize) {
-        self.inner.refresh(pane_id);
+        self.inner.request_refresh(pane_id);
     }
 
     /// Hint which pane is currently focused so the cache gives it 0ms immediate
@@ -3363,8 +3552,26 @@ impl FrameCache {
                 .expect("frame cache deferred lock poisoned")
                 .remove(&pane_id);
             if was_deferred {
-                self.inner.refresh(pane_id);
+                self.inner.request_refresh(pane_id);
             }
+        }
+    }
+
+    /// Hint which panes are on screen. Panes outside this set are hidden
+    /// tabs and refresh at the slower `HIDDEN_BATCH_WINDOW` cadence. Passing
+    /// an empty slice restores the default (all panes visible).
+    pub fn set_visible_panes(&self, panes: &[usize]) {
+        let mut visible = self
+            .inner
+            .visible_panes
+            .lock()
+            .expect("frame cache visibility lock poisoned");
+        let next: std::collections::HashSet<usize> = panes.iter().copied().collect();
+        if *visible != next {
+            for pane_id in next.difference(&*visible) {
+                self.inner.request_refresh(*pane_id);
+            }
+            *visible = next;
         }
     }
 

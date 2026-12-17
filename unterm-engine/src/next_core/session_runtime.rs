@@ -168,7 +168,7 @@ pub(super) fn spawn(
         },
         root_pid,
         master: Mutex::new(pair.master),
-        child: Mutex::new(child),
+        child: Arc::new(Mutex::new(child)),
         writer,
         output,
         screen,

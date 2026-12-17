@@ -80,6 +80,59 @@ fn spawn_input_worker(
     tx
 }
 
+enum HousekeepingRpc {
+    Colors(unterm_engine::next_core::color::TerminalColors),
+    CellSize(u32, u32),
+}
+
+/// Persistent coalescing worker for the small, non-latency-critical kernel
+/// reports the GUI makes while housekeeping. A new thread per report was
+/// needless churn, and doing them inline blocked the window on Core RPCs.
+fn spawn_housekeeping_worker(
+    client: std::sync::Arc<CoreEngineClient>,
+) -> std::sync::mpsc::Sender<HousekeepingRpc> {
+    let (tx, rx) = std::sync::mpsc::channel::<HousekeepingRpc>();
+    let _ = std::thread::Builder::new()
+        .name("unterm-housekeeping-rpc".into())
+        .spawn(move || {
+            let mut colors: Option<unterm_engine::next_core::color::TerminalColors> = None;
+            let mut cell_size: Option<(u32, u32)> = None;
+            loop {
+                let first = match rx.recv() {
+                    Ok(item) => item,
+                    Err(_) => break,
+                };
+                let mut apply = |item: HousekeepingRpc| match item {
+                    HousekeepingRpc::Colors(value) => colors = Some(value),
+                    HousekeepingRpc::CellSize(width, height) => cell_size = Some((width, height)),
+                };
+                apply(first);
+                while let Ok(next) = rx.try_recv() {
+                    apply(next);
+                }
+                if let Some(value) = colors.take() {
+                    if let Err(err) = client.set_terminal_colors(value) {
+                        log::debug!("could not report terminal colours: {err:#}");
+                    }
+                }
+                if let Some((width, height)) = cell_size.take() {
+                    if let Err(err) = client.set_cell_pixel_size(width, height) {
+                        log::debug!("could not report the cell size: {err:#}");
+                    }
+                }
+            }
+        });
+    tx
+}
+
+fn housekeeping_tx(
+    client: &std::sync::Arc<CoreEngineClient>,
+) -> &'static std::sync::mpsc::Sender<HousekeepingRpc> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<HousekeepingRpc>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| spawn_housekeeping_worker(client.clone()))
+}
+
 pub enum AppEngine {
     Local(NextCoreEngine),
     Core {
@@ -593,6 +646,50 @@ impl AppEngine {
         }
     }
 
+    pub fn set_visible_panes(&self, panes: &[usize]) {
+        if let Self::Core { cache, .. } = self {
+            cache.set_visible_panes(panes);
+        }
+    }
+
+    /// Shared styled screen for renderers. Core mode serves an `Arc` straight
+    /// from the frame cache with no grid clone; Local mode builds one snapshot
+    /// per read as before and wraps it.
+    pub fn styled_screen(&self, pane_id: usize) -> Result<std::sync::Arc<StyledScreenSnapshot>> {
+        match self {
+            Self::Local(engine) => Ok(std::sync::Arc::new(engine.read_styled_screen(pane_id)?)),
+            Self::Core { client, cache, .. } => match cache.styled_screen_arc(pane_id) {
+                Some(screen) => Ok(screen),
+                // A genuine cache miss (a pane the cache has not seen yet):
+                // fetch once. Steady-state reads never come here.
+                None => Ok(std::sync::Arc::new(client.read_styled_screen(pane_id)?)),
+            },
+        }
+    }
+
+    /// Report kernel colors without blocking the GUI thread on a Core RPC.
+    pub fn report_terminal_colors_async(
+        &self,
+        colors: unterm_engine::next_core::color::TerminalColors,
+    ) -> Result<()> {
+        match self {
+            Self::Local(engine) => engine.set_terminal_colors(colors),
+            Self::Core { client, .. } => housekeeping_tx(client)
+                .send(HousekeepingRpc::Colors(colors))
+                .map_err(|_| anyhow::anyhow!("housekeeping worker stopped")),
+        }
+    }
+
+    /// Report the cell pixel size without blocking the GUI thread on a Core RPC.
+    pub fn report_cell_size_async(&self, width: u32, height: u32) -> Result<()> {
+        match self {
+            Self::Local(engine) => engine.set_cell_pixel_size(width, height),
+            Self::Core { client, .. } => housekeeping_tx(client)
+                .send(HousekeepingRpc::CellSize(width, height))
+                .map_err(|_| anyhow::anyhow!("housekeeping worker stopped")),
+        }
+    }
+
     pub fn scroll_viewport_to(&self, pane_id: usize, target: isize) -> Result<()> {
         match self {
             Self::Local(engine) => engine.scroll_viewport_to(pane_id, target),
@@ -727,13 +824,7 @@ impl ScreenEngine for AppEngine {
     /// the wire: cache first, one direct fetch only on a genuine miss
     /// (a pane the cache has not seen yet).
     fn read_styled_screen(&self, pane_id: usize) -> Result<StyledScreenSnapshot> {
-        match self {
-            Self::Local(engine) => engine.read_styled_screen(pane_id),
-            Self::Core { client, cache, .. } => match cache.styled_screen(pane_id) {
-                Some(screen) => Ok(screen),
-                None => client.read_styled_screen(pane_id),
-            },
-        }
+        self.styled_screen(pane_id).map(|screen| (*screen).clone())
     }
 
     /// Build the Cockpit pulse from the local frame cache in Core mode so
@@ -748,16 +839,11 @@ impl ScreenEngine for AppEngine {
     ) -> Result<unterm_engine::PanePulse> {
         match self {
             Self::Local(engine) => engine.read_pane_pulse(pane_id, since_revision, tail_rows),
-            Self::Core { client, cache, .. } => {
-                if let Some(screen) = cache.styled_screen(pane_id) {
-                    return Ok(unterm_engine::PanePulse::from_snapshot(
-                        &screen,
-                        since_revision,
-                        tail_rows,
-                    ));
-                }
-                client.read_pane_pulse(pane_id, since_revision, tail_rows)
-            }
+            Self::Core { cache, .. } => cache
+                .pane_pulse(pane_id, since_revision, tail_rows)
+                // A frame still in flight is a miss for this poll only. Never
+                // block the GUI thread on a synchronous pulse RPC.
+                .ok_or_else(|| anyhow::anyhow!("pane {pane_id} frame not cached yet")),
         }
     }
 

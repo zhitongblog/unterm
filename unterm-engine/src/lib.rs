@@ -168,6 +168,15 @@ pub struct SessionSnapshot {
     pub shell: ShellSnapshot,
 }
 
+/// Cheap change-detection view of one pane for the Core event watcher.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionWatchSnapshot {
+    pub id: usize,
+    pub revision: u64,
+    pub is_dead: bool,
+    pub dead_reason: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ScreenLine {
     pub row: i64,
@@ -205,30 +214,56 @@ pub enum StyledVerticalAlign {
     SubScript,
 }
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CellStyle {
+    #[serde(default, skip_serializing_if = "is_false")]
     pub bold: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub faint: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub italic: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub underline: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline_style: Option<StyledUnderline>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub underline_color: Option<StyledColor>,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub strikethrough: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub overline: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blink: Option<StyledBlink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vertical_align: Option<StyledVerticalAlign>,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub inverse: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fg: Option<StyledColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bg: Option<StyledColor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hyperlink: Option<String>,
+}
+
+impl CellStyle {
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[allow(dead_code)]
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct StyledCell {
     pub ch: char,
+    #[serde(default, skip_serializing_if = "CellStyle::is_plain")]
     pub style: CellStyle,
     pub width: usize,
     /// The rest of this cell's grapheme after `ch`: combining accents,
@@ -350,6 +385,7 @@ pub struct StyledScreenLine {
     /// A consumer that reassembles logical lines needs this: without it a
     /// wrapped command reads back as several lines and copying it inserts a
     /// newline the user never typed.
+    #[serde(default, skip_serializing_if = "is_false")]
     pub wrapped: bool,
 }
 
@@ -1399,6 +1435,18 @@ pub trait ScreenEngine {
 
     #[allow(dead_code)]
     fn read_styled_screen(&self, pane_id: usize) -> Result<StyledScreenSnapshot>;
+    /// The styled screen only when its revision differs from `since_revision`.
+    ///
+    /// Server-side callers use this to answer an unchanged frame request
+    /// without building or serializing the cell grid at all.
+    fn read_styled_screen_if_changed(
+        &self,
+        pane_id: usize,
+        since_revision: Option<u64>,
+    ) -> Result<Option<StyledScreenSnapshot>> {
+        let snapshot = self.read_styled_screen(pane_id)?;
+        Ok((since_revision != Some(snapshot.revision)).then_some(snapshot))
+    }
     #[allow(dead_code)]
     fn read_render_frame(
         &self,
