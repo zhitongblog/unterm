@@ -2504,16 +2504,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "http_req"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0122ab6637149482eb66b57288ac597bc7eb9859cbaa79dee62fa19a350df3d2"
-dependencies = [
- "native-tls",
- "unicase",
-]
-
-[[package]]
 name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6419,9 +6409,9 @@ dependencies = [
  "hex",
  "hmac",
  "hostname",
- "http_req",
  "log",
  "parking_lot",
+ "reqwest",
  "serde",
  "serde_json",
  "sha1",

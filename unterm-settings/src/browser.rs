@@ -36,27 +36,23 @@ fn endpoint() -> String {
 }
 
 fn call(method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-    use http_req::request::{Method, Request};
-    use http_req::uri::Uri;
-    use std::convert::TryFrom;
-
     let url = format!("{}{path}", endpoint());
-    let uri = Uri::try_from(url.as_str()).with_context(|| format!("not a URL: {url}"))?;
-    let bytes = body.map(|b| b.to_string().into_bytes()).unwrap_or_default();
-    let mut out = Vec::new();
-    let mut request = Request::new(&uri);
-    request
-        .method(if method == "POST" { Method::POST } else { Method::GET })
-        .header("Content-Type", "application/json")
-        .header("Content-Length", &bytes.len())
-        .connect_timeout(Some(Duration::from_secs(2)))
-        .read_timeout(Some(Duration::from_secs(10)))
-        .timeout(Duration::from_secs(12));
-    if body.is_some() {
-        request.body(&bytes);
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(12))
+        .build()?;
+    let mut request = if method == "POST" { client.post(&url) } else { client.get(&url) }
+        .header("Content-Type", "application/json");
+    if let Some(body) = body {
+        request = request.body(body.to_string());
     }
-    request.send(&mut out).map_err(|e| anyhow!("Unzoo Browser is not answering: {e}"))?;
-    let value: Value = serde_json::from_slice(&out).context("Unzoo Browser answered something that is not JSON")?;
+    let out = request
+        .send()
+        .map_err(|e| anyhow!("Unzoo Browser is not answering: {e}"))?
+        .bytes()
+        .map_err(|e| anyhow!("Unzoo Browser is not answering: {e}"))?;
+    let value: Value =
+        serde_json::from_slice(out.as_ref()).context("Unzoo Browser answered something that is not JSON")?;
     if value.get("success") == Some(&Value::Bool(false)) {
         let message = value["error"].as_str().unwrap_or("Unzoo Browser refused").to_string();
         bail!("{message}");

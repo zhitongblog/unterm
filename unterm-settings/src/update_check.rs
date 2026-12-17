@@ -94,18 +94,18 @@ pub fn check_once() -> anyhow::Result<()> {
 /// the unauth rate limit (60/hr/IP) which is plenty for one check
 /// every 6h plus the occasional manual recheck.
 fn fetch_latest_tag() -> anyhow::Result<String> {
-    use http_req::request::Request;
-    use http_req::uri::Uri;
-    use std::convert::TryFrom;
-
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    let uri = Uri::try_from(url.as_str())?;
-    let mut buf: Vec<u8> = Vec::new();
-    let _resp = Request::new(&uri)
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(15))
+        .build()?;
+    let text = client
+        .get(&url)
         .header("User-Agent", "unterm-update-check")
         .header("Accept", "application/vnd.github+json")
-        .send(&mut buf)?;
-    let text = String::from_utf8(buf)?;
+        .send()?
+        .error_for_status()?
+        .text()?;
     parse_tag(&text)
 }
 
