@@ -14,6 +14,7 @@ pub use console_tasks::{run_settings, set_run_settings, RunSettings};
 pub mod helpers;
 mod local_agents;
 mod skills;
+pub mod plugins;
 
 /// Whether the console has work that needs this process to stay: a task run
 /// in progress, or a scheduled task that is not paused. A Core started by a
