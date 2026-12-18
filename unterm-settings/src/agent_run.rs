@@ -865,6 +865,7 @@ mod tests {
 
     #[test]
     fn an_enabled_plugins_tools_are_mounted_and_named_in_the_prompt() {
+        let _env = crate::test_env::EnvGuard::new();
         let dir = tempfile::tempdir().unwrap();
         let cli = dir.path().join(if cfg!(windows) { "unterm-cli.exe" } else { "unterm-cli" });
         std::fs::write(&cli, b"").unwrap();

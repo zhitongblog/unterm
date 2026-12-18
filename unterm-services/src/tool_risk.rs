@@ -591,8 +591,7 @@ mod tests {
 
     #[test]
     fn a_plugins_tools_carry_the_risk_its_manifest_declared() {
-        let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("UNTERM_STATE_DIR", dir.path());
+        let dir = crate::test_env::IsolatedEnv::new();
         std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
         std::fs::write(
             dir.path().join(PLUGIN_RISKS_FILE),
@@ -611,7 +610,6 @@ mod tests {
         // Not a plugin, not known: still None.
         assert_eq!(classify("mcp__plugin_gone__x", &none, None), None);
         assert_eq!(classify("mcp__other__x", &none, None), None);
-        std::env::remove_var("UNTERM_STATE_DIR");
     }
     use super::*;
     use serde_json::json;
