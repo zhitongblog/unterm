@@ -141,6 +141,15 @@ pub fn product_name() -> String {
         .unwrap_or_else(|| "Unterm".to_string())
 }
 
+/// Whether this install updates itself from Unterm's releases. Only a
+/// standalone Unterm does: a product that ships the runtime as one of its
+/// features brings its own installer and updates, and Unterm's releases are
+/// a different product -- installing one there would put a second program
+/// on the person's computer, downloaded and run in the background.
+pub fn self_updating() -> bool {
+    product_name() == "Unterm"
+}
+
 pub fn core_state_dir() -> Option<std::path::PathBuf> {
     if let Ok(dir) = std::env::var("UNTERM_STATE_DIR") {
         if !dir.is_empty() {
