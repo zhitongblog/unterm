@@ -6997,7 +6997,7 @@ impl App {
         if !crate::ghost::pane_takes_predictions(pane as u64) {
             return;
         }
-        let Some((_input, ghost)) = unterm_services::ghost_text::current_ghost(pane as u64) else {
+        let Some((input, ghost)) = unterm_services::ghost_text::current_ghost(pane as u64) else {
             return;
         };
         let Ok(snapshot) = self.engine.styled_screen(pane) else {
@@ -7029,11 +7029,14 @@ impl App {
             let mut buf = [0u8; 4];
             termwiz::cell::unicode_column_width(ch.encode_utf8(&mut buf), None)
         }).sum();
-        let free = snapshot
-            .lines
-            .get(row)
-            .is_none_or(|line| crate::ghost::cells_are_free(&line.cells, snapshot.cursor.x, columns));
-        if !free {
+        let Some(line) = snapshot.lines.get(row) else {
+            return;
+        };
+        // The shell has echoed what the prediction is for, and is not
+        // already showing its own prediction in those cells.
+        if !crate::ghost::echo_matches(&line.cells, snapshot.cursor.x, &input)
+            || !crate::ghost::cells_are_free(&line.cells, snapshot.cursor.x, columns)
+        {
             return;
         }
         let metrics = self.window.font.metrics();
