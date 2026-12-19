@@ -39,6 +39,21 @@ impl HistoryBuffer {
         self.viewport_top = None;
     }
 
+    /// Drop the scrollback because the *application* asked (`CSI 3 J`), and
+    /// leave a reader who scrolled back where they were.
+    ///
+    /// TUIs built on Ink (Claude Code among them) repaint a frame taller than
+    /// the screen as `CSI 2 J CSI 3 J CSI H` and then print the whole
+    /// transcript again, many times a second while output streams. Resetting
+    /// the viewport on each of those yanked anyone reading back up to the
+    /// bottom. The row number is kept as it was: the repaint refills history
+    /// with largely the same lines, so the same number lands on the same text,
+    /// and `viewport_start` clamps it to the bottom until there is that much
+    /// history again.
+    pub(super) fn clear_keeping_viewport(&mut self) {
+        self.scrollback.clear();
+    }
+
     /// Push a row into the scrollback, and hand back a row buffer to reuse.
     ///
     /// A full scrollback evicts a row for every row it takes -- at the very

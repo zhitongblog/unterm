@@ -1878,7 +1878,7 @@ impl NextCoreScreen {
                 // The live rows' absolute numbers drop by what was cleared,
                 // so the marks anchored to them move with them.
                 let removed = self.history.scrollback_rows();
-                self.history.clear();
+                self.history.clear_keeping_viewport();
                 self.trim_prompt_rows(removed);
                 while self.lines.len() > self.cursor_y + 1
                     && self.lines.last().is_some_and(Vec::is_empty)
@@ -8958,6 +8958,48 @@ mod tests {
             vec!["four".to_string(), "five".to_string(), "six".to_string()]
         );
 
+        Ok(())
+    }
+
+    /// Claude Code repaints by clearing the screen *and* the scrollback and
+    /// printing everything again. Someone reading back up the history must
+    /// not be thrown to the bottom by each repaint.
+    #[test]
+    fn an_application_scrollback_clear_keeps_a_scrolled_back_reader_in_place() -> Result<()> {
+        let _guard = test_guard();
+        let _runtime_guard = reset_state_for_test();
+        let mut screen = NextCoreScreen::new(80, 3);
+        let transcript = "l0\r\nl1\r\nl2\r\nl3\r\nl4\r\nl5\r\nl6\r\nl7";
+
+        screen.feed(transcript);
+        screen.scroll_viewport_by(-3);
+        assert!(screen.history.viewport_is_pinned());
+        let before = screen.snapshot_viewport_lines();
+        assert_eq!(before, vec!["l2".to_string(), "l3".to_string(), "l4".to_string()]);
+
+        // The repaint: clear everything, home, print the same transcript.
+        screen.feed("\x1b[2J\x1b[3J\x1b[H");
+        screen.feed(transcript);
+
+        assert!(screen.history.viewport_is_pinned());
+        assert_eq!(screen.snapshot_viewport_lines(), before);
+        Ok(())
+    }
+
+    /// Following the tail is unchanged: a reader at the bottom stays there.
+    #[test]
+    fn an_application_scrollback_clear_leaves_a_following_viewport_following() -> Result<()> {
+        let _guard = test_guard();
+        let _runtime_guard = reset_state_for_test();
+        let mut screen = NextCoreScreen::new(80, 3);
+        screen.feed("l0\r\nl1\r\nl2\r\nl3\r\nl4");
+        screen.feed("\x1b[2J\x1b[3J\x1b[H");
+        screen.feed("a0\r\na1\r\na2\r\na3");
+        assert!(!screen.history.viewport_is_pinned());
+        assert_eq!(
+            screen.snapshot_viewport_lines(),
+            vec!["a1".to_string(), "a2".to_string(), "a3".to_string()]
+        );
         Ok(())
     }
 
