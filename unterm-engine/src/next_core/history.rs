@@ -23,7 +23,19 @@ pub(super) struct HistoryBuffer {
     /// a deque are O(1).
     scrollback: VecDeque<Vec<ScreenCell>>,
     viewport_top: Option<usize>,
+    /// Row buffers an application's `CSI 3 J` gave back, handed out again as
+    /// the repaint that follows pushes the same transcript into history.
+    ///
+    /// Claude Code clears and reprints its whole transcript many times a
+    /// second while it streams. Freeing every row on the clear and allocating
+    /// every row again on the reprint was a third of a repaint's cost
+    /// (3,000 lines: 7.8 ms against 5.7 ms for the same bytes appended).
+    spare: Vec<Vec<ScreenCell>>,
 }
+
+/// The most rows `spare` keeps. A repaint uses them up at once; the cap only
+/// matters for an application that clears and then never prints again.
+const SPARE_ROWS: usize = 4096;
 
 impl HistoryBuffer {
     pub(super) fn scrollback_rows(&self) -> usize {
@@ -36,6 +48,7 @@ impl HistoryBuffer {
 
     pub(super) fn clear(&mut self) {
         self.scrollback.clear();
+        self.spare = Vec::new();
         self.viewport_top = None;
     }
 
@@ -51,6 +64,9 @@ impl HistoryBuffer {
     /// and `viewport_start` clamps it to the bottom until there is that much
     /// history again.
     pub(super) fn clear_keeping_viewport(&mut self) {
+        let room = SPARE_ROWS.saturating_sub(self.spare.len());
+        let kept = self.scrollback.len().min(room);
+        self.spare.extend(self.scrollback.drain(..kept));
         self.scrollback.clear();
     }
 
@@ -72,6 +88,9 @@ impl HistoryBuffer {
         while self.scrollback.len() > max_lines {
             push.recycled = self.evict_oldest();
             push.trimmed += 1;
+        }
+        if push.recycled.is_none() {
+            push.recycled = self.spare.pop();
         }
         push
     }

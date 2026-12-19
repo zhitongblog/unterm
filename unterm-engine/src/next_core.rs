@@ -8986,6 +8986,59 @@ mod tests {
         Ok(())
     }
 
+    /// What a long Claude Code session costs the screen: the whole transcript
+    /// cleared (screen and scrollback) and printed again, over and over, while
+    /// someone reads back up the history. Run with
+    /// `cargo test -p unterm-engine --release --lib claude_repaint -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark"]
+    fn bench_claude_repaint_of_a_long_transcript() -> Result<()> {
+        let _guard = test_guard();
+        let _runtime_guard = reset_state_for_test();
+        let mut screen = NextCoreScreen::new(120, 40);
+        let transcript: String = (0..3000)
+            .map(|i| format!("\x1b[38;5;{}m{i:05}\x1b[0m  - 种植时间和天数 lorem ipsum dolor sit amet {i}\r\n", i % 200))
+            .collect();
+        screen.feed(&transcript);
+        screen.scroll_viewport_by(-1500);
+        let before = screen.snapshot_viewport_lines();
+
+        let rounds = 50;
+        let mut samples = Vec::with_capacity(rounds);
+        for _ in 0..rounds {
+            let start = std::time::Instant::now();
+            screen.feed("\x1b[2J\x1b[3J\x1b[H");
+            screen.feed(&transcript);
+            samples.push(start.elapsed().as_micros() as u64);
+        }
+        samples.sort_unstable();
+        let p50 = samples[rounds / 2];
+        let p95 = samples[rounds * 95 / 100];
+        println!(
+            "bench_claude_repaint lines=3000 rounds={rounds} p50_us={p50} p95_us={p95} max_us={}",
+            samples[rounds - 1]
+        );
+        assert_eq!(screen.snapshot_viewport_lines(), before, "the reader was moved");
+
+        // The same bytes without the clear: what parsing and printing alone
+        // cost, so the clear's share can be read off the difference.
+        let mut plain = NextCoreScreen::new(120, 40);
+        plain.feed(&transcript);
+        let mut samples = Vec::with_capacity(rounds);
+        for _ in 0..rounds {
+            let start = std::time::Instant::now();
+            plain.feed(&transcript);
+            samples.push(start.elapsed().as_micros() as u64);
+        }
+        samples.sort_unstable();
+        println!(
+            "bench_append_same_bytes lines=3000 rounds={rounds} p50_us={} p95_us={}",
+            samples[rounds / 2],
+            samples[rounds * 95 / 100]
+        );
+        Ok(())
+    }
+
     /// Following the tail is unchanged: a reader at the bottom stays there.
     #[test]
     fn an_application_scrollback_clear_leaves_a_following_viewport_following() -> Result<()> {
