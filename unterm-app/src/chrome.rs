@@ -56,19 +56,24 @@ pub fn chrome(background: [f32; 4], foreground: [f32; 4]) -> Chrome {
     let is_light = is_light_surface(background);
     let is_warm = foreground[0] > foreground[2] + 0.008;
 
-    // Liquid Obsidian smoked-glass lift: in linear light, 0.022 lifts `#0e0e0c`
-    // to a deep, velvety smoked obsidian (`~#262523`) instead of muddy grey,
-    // framing the `#0e0e0c` inset floating canvas with crisp luxury contrast.
-    let surface = mix(background, foreground, if is_light { 0.036 } else { 0.022 });
+    // Liquid Obsidian smoked-glass lift. Linear light amplifies small amounts
+    // near black: 0.022 lifted `#0e0e0c` all the way to `#2a2928`, a grey slab
+    // with the canvas cut out of it -- the thing DESIGN.md's shell/canvas pair
+    // (`#0F1116` around `#0B0D11`) exists to avoid. 0.008 lands on `#1b1b19`:
+    // recessed, still clearly a separate surface from the canvas.
+    let surface = mix(background, foreground, if is_light { 0.036 } else { 0.008 });
+    // Hover and selection step up from that shell in small, even stops
+    // (`#262624`, `#2e2e2c` on Liquid Obsidian). The old 0.026 / 0.052 jumped
+    // to `#3b3b39` / `#484846`, which read as raised buttons, not quiet rows.
     let hover_bg = if is_light {
         mix(background, foreground, 0.068)
     } else {
-        mix(surface, foreground, 0.026)
+        mix(surface, foreground, 0.010)
     };
     let selected_bg = if is_light {
         mix(background, foreground, 0.098)
     } else {
-        mix(surface, foreground, 0.052)
+        mix(surface, foreground, 0.020)
     };
 
     // Theme-harmonized focus accent: warm themes (Liquid Obsidian, Notion Dark,
@@ -117,7 +122,7 @@ pub fn chrome(background: [f32; 4], foreground: [f32; 4]) -> Chrome {
         dim_text: with_alpha(foreground, if is_light { 0.72 } else { 0.74 }),
         hover_bg,
         selected_bg,
-        group_bg: mix(surface, foreground, if is_light { 0.020 } else { 0.020 }),
+        group_bg: mix(surface, foreground, if is_light { 0.020 } else { 0.005 }),
         footer_bg: surface,
         focus_rail,
         status_ok,
