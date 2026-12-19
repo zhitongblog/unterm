@@ -53,13 +53,26 @@ impl LocalAgent {
     }
 }
 
-static LOCAL_AGENTS: &[LocalAgent] = &[LocalAgent {
-    id: "agy",
-    name: "Antigravity CLI (agy)",
-    vendor: "Google",
-    homepage: "https://antigravity.google/docs/cli",
-    find: find_agy,
-}];
+static LOCAL_AGENTS: &[LocalAgent] = &[
+    LocalAgent {
+        id: "agy",
+        name: "Antigravity CLI (agy)",
+        vendor: "Google",
+        homepage: "https://antigravity.google/docs/cli",
+        find: find_agy,
+    },
+    LocalAgent {
+        id: "api",
+        name: "API Model (BYOK)",
+        vendor: "OpenAI / Anthropic / China AI",
+        homepage: "https://github.com/zhitongblog/unterm",
+        find: find_api_agent,
+    },
+];
+
+fn find_api_agent() -> Option<PathBuf> {
+    crate::agent_run::cli_binary_path()
+}
 
 pub fn local_agents() -> &'static [LocalAgent] {
     LOCAL_AGENTS
@@ -110,6 +123,7 @@ pub fn signed_in_with(
     let any_env = |keys: &[&str]| keys.iter().any(|key| env(key).is_some());
     let file = |path: PathBuf| std::fs::metadata(path).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
     match id {
+        "api" => Some((crate::api_agent::is_configured(), "api_key")),
         "claude-code" => {
             if any_env(&["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]) {
                 return Some((true, "api_key"));
@@ -150,6 +164,26 @@ pub fn signed_in_with(
             // not the same as not able to run.
             None
         }
+        "qwen-code" => {
+            if any_env(&["DASHSCOPE_API_KEY", "OPENAI_API_KEY", "QWEN_API_KEY"]) {
+                return Some((true, "api_key"));
+            }
+            Some((
+                file(home.join(".qwen").join("oauth_creds.json"))
+                    || file(home.join(".qwen").join("settings.json")),
+                "credentials_file",
+            ))
+        }
+        "kimi-code" => {
+            if any_env(&["MOONSHOT_API_KEY", "KIMI_API_KEY"]) {
+                return Some((true, "api_key"));
+            }
+            Some((
+                file(home.join(".kimi").join("config.toml"))
+                    || file(home.join(".kimi").join("credentials.json")),
+                "credentials_file",
+            ))
+        }
         // agy signs in with a Google account and keeps it in the OS
         // credential store; nothing outside it can tell.
         _ => None,
@@ -164,6 +198,8 @@ pub fn sign_in_command(id: &str) -> Option<&'static str> {
         "gemini-cli" => Some("gemini"),
         "opencode" => Some("opencode auth login"),
         "agy" => Some("agy"),
+        "qwen-code" => Some("qwen"),
+        "kimi-code" => Some("kimi"),
         _ => None,
     }
 }
