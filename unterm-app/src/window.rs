@@ -7025,6 +7025,17 @@ impl App {
         if ghost.is_empty() {
             return;
         }
+        let columns: usize = ghost.chars().map(|ch| {
+            let mut buf = [0u8; 4];
+            termwiz::cell::unicode_column_width(ch.encode_utf8(&mut buf), None)
+        }).sum();
+        let free = snapshot
+            .lines
+            .get(row)
+            .is_none_or(|line| crate::ghost::cells_are_free(&line.cells, snapshot.cursor.x, columns));
+        if !free {
+            return;
+        }
         let metrics = self.window.font.metrics();
         let origin = (
             pane_origin.0 + snapshot.cursor.x as f32 * metrics.width,
