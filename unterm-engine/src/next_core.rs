@@ -563,7 +563,7 @@ impl NextCoreScreen {
     /// lines fill it; positive when scrollback shows above them (a pane that
     /// grew) or the user scrolled back.
     fn live_viewport_offset(&self) -> isize {
-        self.history.scrollback_rows() as isize - self.viewport_start() as isize
+        self.history.live_start() as isize - self.viewport_start() as isize
     }
 
     fn mark_dirty_row(&mut self, row: usize) {
@@ -8983,6 +8983,68 @@ mod tests {
 
         assert!(screen.history.viewport_is_pinned());
         assert_eq!(screen.snapshot_viewport_lines(), before);
+        Ok(())
+    }
+
+    #[test]
+    fn a_repaint_arriving_in_pieces_does_not_move_a_scrolled_back_reader() -> Result<()> {
+        let _guard = test_guard();
+        let _runtime_guard = reset_state_for_test();
+        let mut screen = NextCoreScreen::new(80, 3);
+        let transcript: String = (0..20).map(|i| format!("l{i}\r\n")).collect();
+        let transcript = transcript.trim_end_matches("\r\n").to_string();
+        screen.feed(&transcript);
+        screen.scroll_viewport_by(-10);
+        let before = screen.snapshot_viewport_lines();
+        assert_eq!(before, vec!["l7".to_string(), "l8".to_string(), "l9".to_string()]);
+
+        // Cleared, and only the first few lines of the reprint in so far.
+        screen.feed("\x1b[2J\x1b[3J\x1b[H");
+        assert_eq!(screen.snapshot_viewport_lines(), before, "right after the clear");
+        let (head, tail) = transcript.split_at(transcript.find("l6").unwrap());
+        screen.feed(head);
+        assert_eq!(screen.snapshot_viewport_lines(), before, "partway through");
+
+        // A wheel notch now moves from where the reader is, not from the
+        // bottom of the half-written history.
+        screen.scroll_viewport_by(-1);
+        assert_eq!(screen.snapshot_viewport_lines()[0], "l6");
+        screen.scroll_viewport_by(1);
+
+        screen.feed(tail);
+        assert_eq!(screen.snapshot_viewport_lines(), before, "repaint done");
+        assert!(!screen.history.holding(), "nothing left to hold");
+
+        // Another repaint, cut short by a third: still in place.
+        screen.feed("\x1b[2J\x1b[3J\x1b[H");
+        screen.feed(head);
+        screen.feed("\x1b[2J\x1b[3J\x1b[H");
+        screen.feed("l0\r\nl1");
+        assert_eq!(screen.snapshot_viewport_lines(), before, "two repaints deep");
+        screen.feed(&transcript[transcript.find("\r\nl2").unwrap()..]);
+        assert_eq!(screen.snapshot_viewport_lines(), before);
+
+        // The cursor sits with the live lines, below what the reader sees.
+        assert!(screen.cursor_snapshot().y >= 3);
+        Ok(())
+    }
+
+    #[test]
+    fn a_reader_who_returns_to_the_bottom_mid_repaint_sees_the_live_screen() -> Result<()> {
+        let _guard = test_guard();
+        let _runtime_guard = reset_state_for_test();
+        let mut screen = NextCoreScreen::new(80, 3);
+        let transcript: String = (0..20).map(|i| format!("l{i}\r\n")).collect();
+        screen.feed(&transcript);
+        screen.scroll_viewport_by(-10);
+        screen.feed("\x1b[2J\x1b[3J\x1b[Hl0\r\nl1\r\nl2\r\nl3\r\nl4");
+        screen.scroll_viewport_by(100);
+        assert!(!screen.history.viewport_is_pinned());
+        assert!(!screen.history.holding());
+        assert_eq!(
+            screen.snapshot_viewport_lines(),
+            vec!["l2".to_string(), "l3".to_string(), "l4".to_string()]
+        );
         Ok(())
     }
 
