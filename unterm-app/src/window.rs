@@ -4014,12 +4014,11 @@ impl App {
                 let wide = self.chrome_width(&glyph);
                 let icon_left = (left + (width - wide) / 2.0).round();
                 let icon_top = (tile_top + (tile_height - line) / 2.0 + nudge).round();
-                let color = if crate::sidebar::is_agent_icon(*icon) {
-                    let mut c = chrome.focus_rail;
-                    if !*active && !hovered {
-                        c[3] = 0.86;
-                    }
-                    c
+                // Amber only on the agent in front; a column of amber marks
+                // spent the accent on every Claude tab at once. What an agent
+                // is doing is the status badge's job, not the icon's.
+                let color = if crate::sidebar::is_agent_icon(*icon) && *active {
+                    chrome.focus_rail
                 } else if *active || hovered {
                     foreground
                 } else {
@@ -5247,10 +5246,15 @@ impl App {
                     // warm-orange agent mark.
                     let icon_left = row_left + 13.0 * pt;
                     if crate::sidebar::is_agent_icon(*icon) {
-                        let mut c = chrome.focus_rail;
-                        if !*active && !hovered {
-                            c[3] = 0.86;
-                        }
+                        // Amber on the row in front only (see the rail):
+                        // the badge at the row's end carries the state.
+                        let c = if *active {
+                            chrome.focus_rail
+                        } else if hovered {
+                            foreground
+                        } else {
+                            chrome.dim_text
+                        };
                         self.append_chrome(&icon.to_string(), c, (icon_left, first_top), quads);
                     }
                     let text_left = icon_left + agent_icon_gutter;
