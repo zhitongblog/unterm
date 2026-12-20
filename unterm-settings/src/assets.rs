@@ -71,8 +71,11 @@ mod brand_tests {
             recolour_palette(INDEX_HTML).is_some(),
             "index.html's Tailwind colours moved; update UNTERM_PALETTE"
         );
-        // Also verify CRLF checkouts (Windows) match the same block.
-        let crlf_html = INDEX_HTML.replace('\n', "\r\n");
+        // Also verify both LF and CRLF checkouts match the same block without
+        // doubling `\r` when the checkout itself already uses CRLF on Windows.
+        let lf_html = INDEX_HTML.replace("\r\n", "\n");
+        let crlf_html = lf_html.replace('\n', "\r\n");
+        assert!(recolour_palette(&lf_html).is_some(), "LF index.html must match UNTERM_PALETTE");
         assert!(recolour_palette(&crlf_html).is_some(), "CRLF index.html must still match UNTERM_PALETTE");
         assert_eq!(INDEX_HTML.matches("</head>").count(), 1, "the backdrop goes before the one </head>");
     }
