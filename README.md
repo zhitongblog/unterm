@@ -1,62 +1,63 @@
 # Unterm
 
-**The best terminal runtime & native assistant for Claude Code, Codex & Agy CLI — and the terminal AI agents can drive.**
+**The pure-Rust GPU terminal & local-first agent runtime for Claude Code, Codex & Agy CLI — and the terminal AI agents can drive.**
 
-[![GitHub stars](https://img.shields.io/github/stars/zhitongblog/unterm?style=social)](https://github.com/zhitongblog/unterm/stargazers) [![AtomGit](https://atomgit.com/zhitongblog/unterm/star/badge.svg)](https://atomgit.com/zhitongblog/unterm) [![Latest release](https://img.shields.io/github/v/release/zhitongblog/unterm)](https://github.com/zhitongblog/unterm/releases/latest) [![AtomGit 镜像](https://img.shields.io/badge/中国镜像-atomgit.com%2Fzhitongblog%2Funterm-e60012.svg)](https://atomgit.com/zhitongblog/unterm)
+[![GitHub stars](https://img.shields.io/github/stars/zhitongblog/unterm?style=social)](https://github.com/zhitongblog/unterm/stargazers) [![AtomGit](https://atomgit.com/zhitongblog/unterm/star/badge.svg)](https://atomgit.com/zhitongblog/unterm) [![Latest release](https://img.shields.io/github/v/release/zhitongblog/unterm)](https://github.com/zhitongblog/unterm/releases/latest) [![AtomGit 镜像](https://img.shields.io/badge/中国镜像-atomgit.com%2Fzhitongblog%2Funterm-e60012.svg)](https://atomgit.com/zhitongblog/unterm) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
-[**Download the latest release (`v0.76.0`)**](https://github.com/zhitongblog/unterm/releases/latest) · 🪞 [**AtomGit 国内高速下载 (China Mirror)**](https://atomgit.com/zhitongblog/unterm/releases) · [**Website (16 Languages)**](https://unterm.app) · [**For Claude Code**](https://unterm.app/for/claude-code) · [**For Codex**](https://unterm.app/for/codex) · [**For Agy**](https://unterm.app/for/agy) · [**Docs**](https://unterm.app/docs/)
-
-If Unterm is useful to you, a ⭐ on GitHub or [AtomGit](https://atomgit.com/zhitongblog/unterm) helps other people find it.
+[**Download `v0.76.0`**](https://github.com/zhitongblog/unterm/releases/latest) · 🪞 [**AtomGit 国内高速直链**](https://atomgit.com/zhitongblog/unterm/releases/tag/v0.76.0) · [**Website (16 Languages)**](https://unterm.app) · [**v0.76.0 Deep Dive**](https://unterm.app/blog/agent-runtime-v076) · [**For Claude Code**](https://unterm.app/for/claude-code) · [**For Codex**](https://unterm.app/for/codex) · [**Docs**](https://unterm.app/docs/)
 
 ![Agent Cockpit: three agents working, the Inbox surfaces the one that needs you, Enter jumps to it](assets/demo/agent-cockpit.gif)
 
-Traditional terminals (Terminal.app, Windows Terminal, iTerm2, Electron terminals) were designed for typing one command at a time — not running **Claude Code**, **Codex CLI**, and **Antigravity (`agy`)** all day. Built on Unterm's pure-Rust GPU **`next-core`** engine (macOS / Windows / Linux, MIT, $0, 100% local), Unterm solves the 8 biggest native terminal pain points and exposes **165 authenticated local MCP methods** (`+ auth.login`) so any AI agent can drive the terminal directly.
+### Install in 10 seconds (macOS · Windows · Linux · MIT · $0)
 
-### 8 Native Terminal Pain Points Solved
+```bash
+# macOS / Linux (add `-s -- --cn` in mainland China)
+curl -fsSL https://unterm.app/install.sh | sh
+
+# macOS Homebrew
+brew install --cask zhitongblog/tap/unterm
+
+# Windows PowerShell (China mirror: `$env:UNTERM_MIRROR='atomgit'; irm ...`)
+irm https://unterm.app/install.ps1 | iex
+
+# Wire Unterm's local MCP & official hooks into every AI CLI on your machine
+unterm-cli setup-ai && unterm-cli agent enable-hooks
+```
+
+---
+
+### Why developers switch to Unterm
+
+Most terminals were built for typing one command at a time — or they trap AI inside a closed cloud sidebar. **Unterm keeps AI outside on your machine**, gives every CLI agent a **165-method authenticated local MCP surface**, and fixes the hardest terminal pain points of running AI coding CLIs all day:
+
+- **Zero-jump Claude Code scrollback & 38% faster repaints (`v0.76.0`)** — holds replaced scrollback rows across chunked `CSI 3 J` Ink repaints so reading back never yanks you to the bottom, recycles row buffers (`7.8 ms → 4.8 ms`), speaks `?2026` sync output + Kitty keyboard (`Shift+Enter` never misfires), and strips leaked `CLAUDECODE` / `NO_COLOR` launcher env markers.
+- **Multi-Agent Cockpit & Git Worktree Fleet Arena** — see live `working / needs-you / done` dots across every pane, approve prompts from any tab (`Ctrl+Shift+I`), race 2–3 agents (Claude, Codex, Agy) in isolated Git worktrees, compare diffs, and 1-click squash-merge or roll back via hidden Git checkpoints (`refs/unterm/checkpoints/*`).
+- **Plugins & Secret-Isolated Connectors (`v0.76.0`)** — run companion plugins beside Core with manifest-declared control pages & risk-annotated tools; connect GitHub, Linear, Stripe, Notion, Jira & custom MCP servers via `connector-stdio` while keeping every API key sealed in the OS credential store (never in prompts or env vars).
+- **Watchers, Consequence Reviewer & Zero-Cloud Mobile (`v0.76.0`)** — trigger tasks on webpage, folder, IMAP mail, or calendar changes; gate sensitive browser sends/publishes/payments/deletes through a reviewer; view conversations, approve, take over handovers, and dispatch tasks from your phone over **LAN or Tailscale** with zero cloud relay.
+- **100% Local, Pure-Rust GPU, Windows AV-Clean (`v0.76.0`)** — native `next-core` + `wgpu` engine, `<2 ms` input, zero cmd black-box popups (`CREATE_NO_WINDOW`), direct Win32 GDI capture & registry APIs (no hidden PowerShell → zero antivirus false positives), **16 UI languages**, zero telemetry, **MIT & $0 forever**.
+
+<details>
+<summary><strong>See all 8 native terminal pain points solved + architectural design principles</strong></summary>
 
 | # | Native Terminal Pain Point | Unterm Kernel / Runtime Solution |
 |---|---|---|
 | **01** | **Typing lag, dropped keys & CJK IME glitches** under Windows 15.6ms timers or heavy agent output | Dedicated non-blocking coalescing input worker (`unterm-input-tx`), Windows 1ms timer (`timeBeginPeriod(1)`), DX12 Mailbox 1-frame latency, Win32 `WM_CHAR` orphan recovery, `<2ms` input |
-| **02** | **Full-screen TUI tearing, flicker & Shift+Enter submits** in Claude Code / Agy | Pure-Rust GPU renderer with global `?2026` synchronized output, main-screen soft-wrap reflow, ECMA-48 CJK cell splitting, Kitty keyboard protocol + `modifyOtherKeys` |
-| **03** | **Windows cmd/OpenConsole black-box flashes & Ctrl+C crashes** | Enforced `CREATE_NO_WINDOW` across every background subprocess & MCP bridge, hidden-console `Ctrl+C` helper, zero-spawn sidebar Git state caching |
+| **02** | **Claude Code scrollback yank, TUI tearing & Shift+Enter submits** | `CSI 3 J` scrollback hold + row-buffer recycling (**38% faster**), global `?2026` synchronized output, main-screen soft-wrap reflow, ECMA-48 CJK cell splitting, Kitty keyboard protocol + `modifyOtherKeys` |
+| **03** | **Windows cmd black-box flashes & AV false positives** | Enforced `CREATE_NO_WINDOW`, hidden-console `Ctrl+C` helper, native Win32 GDI capture & registry APIs (zero hidden PowerShell / `reg.exe`), zero-spawn sidebar Git state caching |
 | **04** | **Parallel agents overwriting each other** in the same repo (`.git/index.lock`) | **Native Fleet Arena & Git Worktree Studio**: spin up 2–3 agents in isolated worktrees in 1 click, compare live `+added -deleted` diffs, 1-click squash-merge the winner |
 | **05** | **Lost in tabs waiting on `[y/n]` approval prompts** | **Agent Cockpit** live state dots, 6-line sidebar hover peeks, `Ctrl+Shift+I` cross-pane `Y`/`N` quick-approve, plus **Unterm Pocket** QR mobile approvals over LAN/Tailscale |
 | **06** | **Context overflow, scattered token bills & re-explaining tasks** | **Daily Telemetry HUD** (tokens, USD cost, context %, success rate), 85% 1-click `/compact` alert, and portable **Handoff (`H`)** between agents |
 | **07** | **Digging through build logs & browser errors to feed AI** | **OSC 133** 1-click jump to last failed command block, `Ctrl+S` (`✦AI`) search-to-agent context feed, plus **Unzoo Browser** 1-click frontend error self-healing |
 | **08** | **Risky uncommitted AI edits & unsafe multi-line paste** | Zero-pollution **hidden Git checkpoints** (`refs/unterm/checkpoints/*`), inline Diff single-file revert (`Cmd+Shift+G`), multi-line paste guard, 3-tier risk-graded autonomy & audit logs |
 
-Cross-platform terminal (macOS / Linux / Windows) built on Unterm's native
-`next-core` terminal engine, with one design bet: the terminal itself is
-controllable from the outside by any AI agent over MCP. Claude Code, Codex,
-Antigravity (`agy`), Gemini CLI, OpenCode, Qwen Code, Cursor, Aider — they all get the same JSON-RPC
-surface (**165 authenticated methods plus `auth.login`** and **`--mcp-trim`** saving ~30k tokens per turn) to spawn shells, run
-commands, read pane state, capture screenshots, record sessions, and run the
-Agent Cockpit. (Theme, language and `unterm.conf` are not on MCP; they are set
-through Web Settings, `unterm-cli`, or the file.)
+Practical architecture notes:
 
-Since v0.68 the terminal is also something an orchestrator can govern rather than merely call: it publishes what it can do and how dangerous each capability is, works under leases that expire and cannot be replayed, keeps agents inside workspaces that cannot see each other, and can hand you an evidence bundle for a task that somebody who was not there can verify.
+- **Four control surfaces, one engine**: local MCP server (line-delimited JSON-RPC over TCP on `127.0.0.1`, token-gated, **165 methods + `auth.login`**, `--mcp-trim` saving ~30k tokens/turn), HTTP Web Settings server, `unterm-cli`, and the native GPU GUI.
+- **16 languages out of the box**: en / 简体中文 / 繁體中文 / 日本語 / 한국어 / Español / Português / Deutsch / Français / Italiano / Русский / العربية / हिन्दी / Tiếng Việt / Bahasa Indonesia / Türkçe. Auto-detects from OS locale (macOS `defaults`, Linux `$LANG`, Windows registry APIs).
+- **Multi-instance discovery**: every running Unterm process owns a NATO-named instance (`alpha`, `bravo`, `charlie`…) and writes its ports + auth token to `~/.unterm/instances/<name>.json`.
+- **Subtraction over decoration**: no cloud account, no telemetry, no embedded cloud AI paywall. Proxy settings auto-detect the OS by default and also support explicit HTTP/SOCKS overrides, node pools, rotation, and Clash/mihomo controllers.
 
-Since v0.55 the relationship runs both ways: agents drive the terminal from outside, and the terminal is an **Agent Cockpit** for the agents running inside it — live per-pane agent state, a waiting-first Inbox, fleets of N agents on one task in N isolated git worktrees, and a Review page to diff / merge / roll back what they produced.
-
-The other 2026 terminals each pick a different side: Warp embeds AI inside a closed cloud (Oz), Ghostty stays out of your way and lets you bring your own tools, iTerm2 is Mac-only. Unterm picks the third side — terminal as MCP-controllable surface, deliberately keep AI *generation* out of the terminal, let external agents grip it through the API, and give the human one cockpit to run them all from.
-
-Practical implications:
-
-- Every Unterm window starts a local **MCP server** (line-delimited JSON-RPC over TCP) and a local **HTTP settings server** (Web Settings page) on auto-allocated ports. Both are auth-token gated, both are 127.0.0.1-only, no cloud round trip.
-- **Settings live in the browser**, not the terminal. Cell-grid TUIs can't deliver modern form UX (no proper text inputs, no live preview, no color picker). The in-terminal `▼` menu holds quick actions and links out to the Web Settings page — configuration itself happens in the browser.
-- **9 languages out of the box**: en / 简体中文 / 繁體中文 / 日本語 / 한국어 / Deutsch / Français / Italiano / हिन्दी. Auto-detects from system locale, can be overridden in Web Settings or via `unterm-cli lang set <code>`.
-- **Multi-instance discovery**: every running Unterm process owns one NATO-named instance (alpha, bravo, charlie…) and writes its ports + auth token to `~/.unterm/instances/<name>.json`. Agents that drive several windows at once enumerate that directory.
-- **Cross-platform parity is a correctness property**: if a feature works on Windows but bails on macOS or Linux, that's a bug, not "not supported yet."
-- **Subtraction over decoration**: no AI chat overlay inside the terminal and
-  no cloud dependency for core operation. Proxy settings auto-detect the
-  system by default and also support explicit HTTP/SOCKS overrides, node pools,
-  rotation, and Clash/mihomo controllers. Finder integration on macOS uses the
-  native Finder right-click extension and Services.
-
-The GUI and terminal runtime now use Unterm's native `next-core` engine. The
-repository still carries selected upstream components and attribution where
-they remain dependencies, but WezTerm mux/window state is no longer the
-product kernel.
+</details>
 
 ---
 
