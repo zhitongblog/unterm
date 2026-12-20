@@ -1154,7 +1154,10 @@ impl WindowState {
             startup_first_frame_marked: false,
             startup_terminal_content_marked: false,
             preedit: crate::ime::Preedit::default(),
+            #[cfg(target_os = "macos")]
             last_ime_event: None,
+            #[cfg(target_os = "macos")]
+            ime_source_switched_at: None,
             search: None,
             bells_seen: 0,
             bell_at: None,
@@ -1394,10 +1397,15 @@ struct WindowState {
     startup_terminal_content_marked: bool,
     /// Text an input method is still composing, not yet the shell's.
     preedit: crate::ime::Preedit,
-    /// When the input method last spoke. A composition whose IME has gone
-    /// quiet is an orphan; one that talked milliseconds ago is live, and
-    /// winit hands us KeyboardInput alongside Ime events either way.
+    /// When the input method last spoke (macOS orphan-preedit detection after
+    /// an input-source switch).
+    #[cfg(target_os = "macos")]
     last_ime_event: Option<std::time::Instant>,
+    /// When macOS reported a keyboard input-source switch while `preedit` was
+    /// non-empty. Only a switch followed by silence clears marked text — never
+    /// a user pausing >2s to browse or page through IME candidates.
+    #[cfg(target_os = "macos")]
+    ime_source_switched_at: Option<std::time::Instant>,
     /// The open search, if there is one.
     search: Option<crate::search::Search>,
     /// How many bells the pane had rung when we last drew.
@@ -16526,8 +16534,10 @@ impl App {
     /// our overlay is not enough -- the platform's own marked text has to
     /// go, and toggling IME off and on is the one lever winit exposes that
     /// makes AppKit discard it.
+    #[cfg(target_os = "macos")]
     fn clear_orphan_preedit(&mut self) {
         self.window.preedit = crate::ime::Preedit::default();
+        self.window.ime_source_switched_at = None;
         if let Some(live) = self.window.state.as_ref() {
             live.window.set_ime_allowed(false);
             live.window.set_ime_allowed(true);
@@ -18092,7 +18102,11 @@ impl ApplicationHandler for App {
                 // is input on its way to an echo.
                 self.window.quiet_since = None;
                 crate::statsbar::note_user_input();
-                self.window.last_ime_event = Some(std::time::Instant::now());
+                #[cfg(target_os = "macos")]
+                {
+                    self.window.last_ime_event = Some(std::time::Instant::now());
+                    self.window.ime_source_switched_at = None;
+                }
                 let modal_owns_ime = self.window.quick_menu.is_some()
                     || unterm_mcp::handler::pending_confirmation_view().is_some();
                 if modal_owns_ime {
@@ -18176,35 +18190,37 @@ impl ApplicationHandler for App {
                 // before the shell has even seen the byte.
                 self.window.quiet_since = None;
                 crate::statsbar::note_user_input();
-                // An orphan composition is marked text whose input method
-                // has gone quiet: stranded by a source switch, it swallows
-                // every editing key from then on. A LIVE composition also
-                // reaches us here -- winit reports KeyboardInput alongside
-                // Ime events -- so silence, not arrival, is the test: only
-                // a preedit nobody has updated for two seconds is a ghost.
-                if !self.window.preedit.is_empty()
-                    && self
-                        .window.last_ime_event
-                        .map_or(true, |at| at.elapsed() > std::time::Duration::from_secs(2))
-                {
-                    self.clear_orphan_preedit();
-                }
-                // A composition that is still alive owns its keystrokes
-                // outright. winit hands over the same presses the input
-                // method is composing with, and forwarding them typed the
-                // pinyin under the hanzi it was about to become: the shell
-                // received "fangjianli" AND the 房间里 the user meant, and
-                // zle's column accounting never recovered. The orphan sweep
-                // above has already run, so a dead preedit cannot wedge
-                // this gate shut.
-                if !self.window.preedit.is_empty() {
-                    return;
-                }
-
+                // Windows explicitly flags keystrokes owned by an active IME
+                // (candidate selection, paging, composition edits) as
+                // `VK_PROCESSKEY` -> `NamedKey::Process`. Always honour that
+                // first and never tear down the IME session underneath it.
                 if matches!(
                     &event.logical_key,
                     winit::keyboard::Key::Named(winit::keyboard::NamedKey::Process)
                 ) {
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.window.last_ime_event = Some(std::time::Instant::now());
+                        self.window.ime_source_switched_at = None;
+                    }
+                    return;
+                }
+                // On macOS, only sweep an orphan preedit after an actual
+                // keyboard input-source switch (`ime_watch`) with no subsequent
+                // IME activity. Never use a bare 2-second timeout: browsing or
+                // paging through CJK candidates does not emit new `Ime::Preedit`
+                // events, so a timeout kills the candidate box mid-selection.
+                #[cfg(target_os = "macos")]
+                if !self.window.preedit.is_empty()
+                    && self.window.ime_source_switched_at.is_some_and(|switched| {
+                        self.window.last_ime_event.map_or(true, |at| at < switched)
+                    })
+                {
+                    self.clear_orphan_preedit();
+                }
+                // A live composition owns its keystrokes outright so raw pinyin
+                // or candidate-selection digits never leak into the shell.
+                if !self.window.preedit.is_empty() {
                     return;
                 }
 
@@ -19423,20 +19439,26 @@ impl ApplicationHandler for App {
             log::info!("woke after {}s away: {report}", away.as_secs());
         }
 
-        // An input-source switch mid-composition strands marked text that
-        // eats editing keys. But the pinyin IME announces a "switch" for
-        // its own internal mode flips too -- half-width punctuation, caps
-        // -- in the middle of a perfectly live composition, and killing
-        // that one commits its fragments as garbage. Same rule as the key
-        // path: only a composition whose IME has gone silent is a ghost.
+        // An input-source switch mid-composition strands marked text on macOS.
+        // Record when the switch happened instead of clearing immediately (a
+        // live CJK IME also fires this notification on internal mode flips);
+        // if no IME event follows within 300ms, clear the stranded preedit.
         #[cfg(target_os = "macos")]
-        if crate::ime_watch::input_source_changed()
-            && !self.window.preedit.is_empty()
-            && self
-                .window.last_ime_event
-                .map_or(true, |at| at.elapsed() > std::time::Duration::from_secs(2))
         {
-            self.clear_orphan_preedit();
+            if self.window.preedit.is_empty() {
+                let _ = crate::ime_watch::input_source_changed();
+                self.window.ime_source_switched_at = None;
+            } else {
+                if crate::ime_watch::input_source_changed() {
+                    self.window.ime_source_switched_at = Some(std::time::Instant::now());
+                }
+                if self.window.ime_source_switched_at.is_some_and(|switched| {
+                    switched.elapsed() >= std::time::Duration::from_millis(300)
+                        && self.window.last_ime_event.map_or(true, |at| at < switched)
+                }) {
+                    self.clear_orphan_preedit();
+                }
+            }
         }
         // What macOS asked us to open -- Finder's right-click, a folder on
         // the Dock icon -- becomes a tab, the same way it would anywhere.
