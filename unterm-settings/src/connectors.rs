@@ -779,7 +779,7 @@ fn view_custom(entry: &Entry, custom: &Custom) -> Value {
     })
 }
 
-pub fn api_list() -> Response {
+pub(crate) fn api_list() -> Response {
     let entries = load();
     let mut list: Vec<Value> = CATALOG.iter().map(|s| view_spec(s, entries.iter().find(|e| e.id == s.id))).collect();
     list.extend(entries.iter().filter_map(|e| e.custom.as_ref().map(|c| view_custom(e, c))));
@@ -789,7 +789,7 @@ pub fn api_list() -> Response {
 /// Connect (or reconnect) one: test with what was given, keep it only when
 /// the test lists tools. `{id, secret, fields}`; a custom one is
 /// `{id: "custom", name, url, secret?}`.
-pub fn api_connect(body: &Value) -> Response {
+pub(crate) fn api_connect(body: &Value) -> Response {
     let Some(id) = body_str(body, "id") else {
         return Response::err(400, "Bad Request", "id is required");
     };
@@ -851,7 +851,7 @@ pub fn api_connect(body: &Value) -> Response {
 }
 
 /// List the tools of a connected connector again.
-pub fn api_test(body: &Value) -> Response {
+pub(crate) fn api_test(body: &Value) -> Response {
     let Some(id) = body_str(body, "id") else {
         return Response::err(400, "Bad Request", "id is required");
     };
@@ -864,7 +864,7 @@ pub fn api_test(body: &Value) -> Response {
     }
 }
 
-pub fn api_enable(body: &Value) -> Response {
+pub(crate) fn api_enable(body: &Value) -> Response {
     let Some(id) = body_str(body, "id") else {
         return Response::err(400, "Bad Request", "id is required");
     };
@@ -882,7 +882,7 @@ pub fn api_enable(body: &Value) -> Response {
 
 /// Forget a connector and its key. The key itself stays valid at the
 /// service: the page says to revoke it there too.
-pub fn api_disconnect(body: &Value) -> Response {
+pub(crate) fn api_disconnect(body: &Value) -> Response {
     let Some(id) = body_str(body, "id") else {
         return Response::err(400, "Bad Request", "id is required");
     };

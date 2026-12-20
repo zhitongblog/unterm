@@ -831,7 +831,7 @@ fn view(entry: &Entry) -> Value {
     }
 }
 
-pub fn api_list() -> Response {
+pub(crate) fn api_list() -> Response {
     let plugins: Vec<Value> = load().iter().map(view).collect();
     Response::ok_json(json!({"plugins": plugins, "browser_profiles": super::browser::profile_list()}))
 }
@@ -840,7 +840,7 @@ fn body_str(body: &Value, key: &str) -> Option<String> {
     body.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-pub fn api_add(body: &Value) -> Response {
+pub(crate) fn api_add(body: &Value) -> Response {
     let Some(dir) = body_str(body, "dir") else {
         return Response::err(400, "Bad Request", "dir is required: the plugin's folder");
     };
@@ -898,7 +898,7 @@ fn with_entry(body: &Value, change: impl FnOnce(&mut Entry) -> Result<(), String
     Ok(changed)
 }
 
-pub fn api_enable(body: &Value) -> Response {
+pub(crate) fn api_enable(body: &Value) -> Response {
     let on = body.get("enabled").and_then(Value::as_bool).unwrap_or(true);
     match with_entry(body, |e| {
         e.enabled = on;
@@ -922,7 +922,7 @@ pub fn api_enable(body: &Value) -> Response {
     }
 }
 
-pub fn api_restart(body: &Value) -> Response {
+pub(crate) fn api_restart(body: &Value) -> Response {
     match with_entry(body, |_| Ok(())) {
         Err(response) => response,
         Ok(entry) if !entry.enabled => Response::err(409, "Conflict", "turn the plugin on first"),
@@ -943,7 +943,7 @@ pub fn api_restart(body: &Value) -> Response {
     }
 }
 
-pub fn api_remove(body: &Value) -> Response {
+pub(crate) fn api_remove(body: &Value) -> Response {
     let Some(id) = body_str(body, "id") else {
         return Response::err(400, "Bad Request", "id is required");
     };
@@ -965,7 +965,7 @@ pub fn api_remove(body: &Value) -> Response {
 /// Bind a role: `{"id", "role", "value"}`, where value is `{"profile": id}`
 /// for a browser role and `{"agent", "model"?, "effort"?}` for an agent role;
 /// null clears it. A running program is restarted to read the new roles.
-pub fn api_bind(body: &Value) -> Response {
+pub(crate) fn api_bind(body: &Value) -> Response {
     let Some(role) = body_str(body, "role") else {
         return Response::err(400, "Bad Request", "role is required");
     };
@@ -1013,7 +1013,7 @@ fn restart_if_running(result: Result<Entry, Response>) -> Response {
 
 /// Change settings: `{"id", "values": {key: value}}`; a null value goes back
 /// to the default. All or nothing: one value that does not fit changes none.
-pub fn api_settings(body: &Value) -> Response {
+pub(crate) fn api_settings(body: &Value) -> Response {
     let Some(values) = body.get("values").and_then(Value::as_object).cloned() else {
         return Response::err(400, "Bad Request", "values is required: {setting: value}");
     };
@@ -1044,7 +1044,7 @@ pub fn api_settings(body: &Value) -> Response {
 }
 
 /// The end of a plugin's log: `?id=...`.
-pub fn api_log(query: &str) -> Response {
+pub(crate) fn api_log(query: &str) -> Response {
     let id = query
         .split('&')
         .filter_map(|kv| kv.split_once('='))

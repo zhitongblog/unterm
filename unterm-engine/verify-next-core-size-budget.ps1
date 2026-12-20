@@ -75,7 +75,11 @@
     # XTSAVE/XTRESTORE), OSC 133 command-block tracking, and non-blocking
     # activity/snapshot paths across v0.71.22-v0.71.32. Measured 17934 core;
     # recalibrated to measured plus the usual headroom.
-    [int]$MaxCoreSourceLines = 18100,
+    # 18100 -> 18550 (2026-12-20): multi-session runtime pump improvements,
+    # CSI 3 J scrollback hold & row-buffer recycling for Ink/Claude repaints
+    # (#86), and incremental OutputLog cursoring (#87). Measured 18423 core;
+    # recalibrated to measured plus the usual headroom.
+    [int]$MaxCoreSourceLines = 18550,
     [int]$MaxProbeSourceLines = 2800,
     [int]$MaxDirectDependencies = 10,
     # A debug binary carries its debug info, so this tracks the toolchain and
