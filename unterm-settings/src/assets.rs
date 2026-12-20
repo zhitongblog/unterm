@@ -19,12 +19,23 @@ pub fn index_html() -> std::borrow::Cow<'static, str> {
     if unterm_protocol::is_standalone() {
         std::borrow::Cow::Borrowed(INDEX_HTML)
     } else {
+        let html = recolour_palette(INDEX_HTML).unwrap_or_else(|| INDEX_HTML.to_string());
         std::borrow::Cow::Owned(
-            INDEX_HTML
-                .replace(UNTERM_PALETTE, PRODUCT_PALETTE)
-                .replace("</head>", PRODUCT_BACKDROP)
+            html.replace("</head>", PRODUCT_BACKDROP)
                 .replace("Unterm", &unterm_protocol::product_name()),
         )
+    }
+}
+
+/// Replace `UNTERM_PALETTE` with `PRODUCT_PALETTE`, tolerating CRLF checkouts
+/// of `index.html` on Windows where `include_str!` preserves `\r\n` while Rust
+/// string literals normalize line endings to `\n`.
+fn recolour_palette(html: &str) -> Option<String> {
+    if html.contains(UNTERM_PALETTE) {
+        Some(html.replacen(UNTERM_PALETTE, PRODUCT_PALETTE, 1))
+    } else {
+        let crlf = UNTERM_PALETTE.replace('\n', "\r\n");
+        html.contains(&crlf).then(|| html.replacen(&crlf, PRODUCT_PALETTE, 1))
     }
 }
 
@@ -56,7 +67,13 @@ mod brand_tests {
 
     #[test]
     fn the_palette_block_is_found_so_a_product_can_recolour_the_page() {
-        assert!(INDEX_HTML.contains(UNTERM_PALETTE), "index.html's Tailwind colours moved; update UNTERM_PALETTE");
+        assert!(
+            recolour_palette(INDEX_HTML).is_some(),
+            "index.html's Tailwind colours moved; update UNTERM_PALETTE"
+        );
+        // Also verify CRLF checkouts (Windows) match the same block.
+        let crlf_html = INDEX_HTML.replace('\n', "\r\n");
+        assert!(recolour_palette(&crlf_html).is_some(), "CRLF index.html must still match UNTERM_PALETTE");
         assert_eq!(INDEX_HTML.matches("</head>").count(), 1, "the backdrop goes before the one </head>");
     }
 }
