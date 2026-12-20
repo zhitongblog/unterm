@@ -74,13 +74,13 @@ unterm-cli agent enable-hooks
 unterm-cli fleet launch --agents claude,claude,codex "add rate limiting to /api/auth"`,
     pains: [
       {
-        tag: "PAIN 01 · TUI FLICKER & SHIFT+ENTER SUBMITS",
-        tagZh: "痛点 01 · Claude Code 全屏刷屏撕裂 & Shift+Enter 误发送",
-        badge: "✓ ?2026 + Kitty",
-        problem: "Claude Code's streaming Ink TUI tears borders in legacy terminals, clips wrapped diffs on resize, and treats Shift+Enter as Enter—sending half-written prompts.",
-        problemZh: "Claude Code 高频流式渲染在传统终端下边框错位重影、缩放窗口截断 Diff，且 Shift+Enter 换行经常直接误发送半截提示词。",
-        fix: "Unterm's pure-Rust GPU renderer implements global ?2026 synchronized output, main-screen soft-wrap reflow, ECMA-48 CJK cell splitting, and Kitty keyboard protocol + modifyOtherKeys.",
-        fixZh: "纯 Rust GPU 内核完整实现 ?2026 同步输出原子帧提交、主屏软换行 Reflow、ECMA-48 宽字符精确切分与 Kitty 键盘协议，Shift+Enter 稳稳换行。",
+        tag: "PAIN 01 · TUI FLICKER, SCROLLBACK YANK & SHIFT+ENTER",
+        tagZh: "痛点 01 · Claude Code 重绘跳动拉回底部 & Shift+Enter 误发送",
+        badge: "✓ ?2026 + CSI 3 J Hold",
+        problem: "Claude Code's streaming Ink TUI clears and reprints the transcript several times a second—yanking scrolled-back readers back to the bottom, tearing borders, and turning Shift+Enter into a premature submit.",
+        problemZh: "Claude Code 流式输出时每秒多次整屏重绘，向上翻看历史总被强行拉回底部或画面乱跳，缩放窗口截断 Diff，且 Shift+Enter 经常误发送半截提示词。",
+        fix: "Unterm's pure-Rust GPU core holds replaced scrollback rows across chunked CSI 3 J repaints (zero scrollback jump, 38% faster repaints via row-buffer recycling), implements global ?2026 sync, strips nested CLAUDECODE/NO_COLOR env markers, and speaks Kitty keyboard protocol.",
+        fixZh: "纯 Rust GPU 内核在分段 CSI 3 J 重绘期间保持回看视口纹丝不动，并复用行缓冲提速 38%（7.8ms → 4.8ms）；完整支持 ?2026 同步输出与 Kitty 协议，同时自动清理启动方 CLAUDECODE / NO_COLOR 环境变量避免嵌套误判。",
       },
       {
         tag: "PAIN 02 · LOST IN TABS WAITING ON TOOL APPROVALS",

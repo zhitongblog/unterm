@@ -170,7 +170,7 @@ const agents = [
   { name: "Codex CLI", vendor: "OpenAI", dot: "bg-notion-teal", href: "/for/codex" },
   { name: "Antigravity (agy)", vendor: "Google DeepMind", dot: "bg-indigo-400", href: "/for/agy" },
   { name: "Gemini CLI", vendor: "Google", dot: "bg-sky-400", href: null },
-  { name: "OpenCode · Qwen", vendor: "SST · Alibaba", dot: "bg-violet-400", href: null },
+  { name: "Qwen · Kimi · API", vendor: "CLI + Built-in API", dot: "bg-violet-400", href: null },
   { name: "Cursor · Windsurf", vendor: "1-Click MCP", dot: "bg-emerald-400", href: null },
 ];
 
@@ -245,10 +245,10 @@ unterm-cli agent inbox`;
     </h1>
     <p class="mt-6 text-lg sm:text-xl text-notion-muted max-w-2xl mx-auto leading-relaxed text-balance">{t("home.hero.sub")}</p>
     <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
+      <a href="#v076" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition">✨ {isZhCN ? "v0.76.0 插件 · 连接器 · 审核员 · 手机端" : "v0.76.0 Plugins · Connectors · Reviewer · Mobile"}</a>
       <a href="#pain-points" class="px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-400/40 hover:border-rose-300 text-rose-200 transition">⚡ {t("home.hero.pill.pain")}</a>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-notion-teal">⚔️ {t("home.hero.pill.fleet")}</span>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-purple-300">📊 {t("home.hero.pill.hud")}</span>
-      <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-amber-300">🔍 {t("home.hero.pill.diff")}</span>
       <a href="#unzoo" class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-amber-400/40 hover:border-amber-300 text-amber-200 transition">🦁 {t("home.hero.pill.unzoo")}</a>
     </div>
     <div class="mt-8 flex flex-wrap items-center justify-center gap-3">
@@ -474,12 +474,139 @@ unterm-cli agent inbox`;
   </div>
 </section>
 
-<!-- ============== V0.72.0 FLEET ARENA, OSC 133 NAVIGATION, REMOTE CORE & UNZOO SYNERGY ============== -->
+<!-- ============== NEW IN V0.76.0 · AGENT RUNTIME, PLUGINS, CONNECTORS & CRAFT ============== -->
+<section id="v076" class="py-20 border-t border-notion-border relative overflow-hidden">
+  <div class="max-w-6xl mx-auto px-6">
+    <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
+      <div class="max-w-3xl">
+        <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-xs font-mono text-emerald-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span>{isZhCN ? "NEW IN V0.76.0 · 智能体运行时大版本更新" : "NEW IN V0.76.0 · THE AGENT RUNTIME RELEASE"}</span>
+        </div>
+        <h2 class="mt-4 text-3xl sm:text-4xl font-semibold tracking-tight text-notion-ink text-balance">
+          {isZhCN
+            ? "插件与密钥隔离连接器、事件触发与长期帮手、敏感操作审核员、局域网手机端，以及 38% 更快的 Claude 回看稳态。"
+            : "Plugins & secret-isolated connectors, event watchers & helpers, browser consequence reviewer, LAN/Tailscale mobile cockpit, and 38% faster jitter-free Claude repaints."}
+        </h2>
+        <p class="mt-3 text-notion-muted leading-relaxed">
+          {isZhCN
+            ? "v0.76.0 把 Unterm 从「AI 可操控终端」进一步升级为完整的本地优先智能体运行时：扩展能力在 Core 旁独立运行、凭据不进智能体上下文、高风险动作有审核把关、离座可在手机上直接接手，同时让日常终端交互更稳更快。"
+            : "v0.76.0 expands Unterm into a full local-first agent runtime: companion plugins beside Core, OS-vault connectors that never leak tokens into prompts, consequence review on sensitive browser actions, zero-cloud mobile takeover, and a rock-steady terminal engine."}
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5 shrink-0">
+        <a href={isZhCN ? "/blog/agent-runtime-v076-zh" : "/blog/agent-runtime-v076"}
+           class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-notion-surface hover:bg-notion-sunken border border-notion-border hover:border-notion-teal/60 text-sm text-notion-teal font-medium transition">
+          <span>{isZhCN ? "阅读 v0.76.0 发布详解" : "Read the v0.76.0 deep dive"}</span>
+          <span>→</span>
+        </a>
+        <a href="/changelog"
+           class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-notion-border hover:border-notion-borderStrong text-sm text-notion-muted hover:text-notion-ink transition">
+          <span>{isZhCN ? "完整更新日志" : "Full changelog"}</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="mt-10 grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div class="rounded-xl border border-notion-border bg-notion-surface/55 p-5 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-xs font-mono">
+          <span class="text-emerald-300">🧩 PLUGINS RUNTIME</span>
+          <span class="text-notion-faint">#77</span>
+        </div>
+        <h3 class="font-semibold text-notion-ink">
+          {isZhCN ? "插件系统：Core 旁的受管扩展进程" : "Companion Plugins Beside Core"}
+        </h3>
+        <p class="text-sm text-notion-muted leading-relaxed">
+          {isZhCN
+            ? "在 Core 旁启动独立插件程序，清单声明控制页、多语言设置项与角色绑定，重启沿用原端口，并把带风险词标注的 MCP 工具自动注入受管智能体。"
+            : "Run companion programs beside Core with manifest-declared control pages, i18n settings & role bindings, stable port reuse on restart, and risk-annotated MCP tools."}
+        </p>
+      </div>
+
+      <div class="rounded-xl border border-notion-border bg-notion-surface/55 p-5 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-xs font-mono">
+          <span class="text-sky-300">🔐 CONNECTORS</span>
+          <span class="text-notion-faint">#78</span>
+        </div>
+        <h3 class="font-semibold text-notion-ink">
+          {isZhCN ? "在线服务连接器：密钥不经过智能体" : "Connectors with Agent-Isolated Secrets"}
+        </h3>
+        <p class="text-sm text-notion-muted leading-relaxed">
+          {isZhCN
+            ? "将 GitHub、Linear、Stripe、Notion、Jira 及自定义 MCP 服务经由 connector-stdio 交给受管智能体；API Key 留在系统凭据库，绝不进入提示词或环境变量。"
+            : "Wire GitHub, Linear, Stripe, Notion, Jira, and custom MCP servers to managed agents via connector-stdio while keeping every secret sealed in the OS credential vault."}
+        </p>
+      </div>
+
+      <div class="rounded-xl border border-notion-border bg-notion-surface/55 p-5 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-xs font-mono">
+          <span class="text-violet-300">🤖 API AGENT · QWEN · KIMI</span>
+          <span class="text-notion-faint">#79</span>
+        </div>
+        <h3 class="font-semibold text-notion-ink">
+          {isZhCN ? "内置 API 智能体与 Qwen / Kimi 托管" : "Built-in API Agent & Qwen / Kimi CLI"}
+        </h3>
+        <p class="text-sm text-notion-muted leading-relaxed">
+          {isZhCN
+            ? "新增内置 OpenAI / Anthropic 兼容 API 智能体（预置国内编码套餐）、托管 Qwen Code 与 Kimi Code CLI，以及 /api/agents/models 实时模型发现接口。"
+            : "Ships a built-in OpenAI/Anthropic-compatible API agent with domestic coding-plan presets, managed Qwen Code & Kimi Code CLI, and /api/agents/models discovery."}
+        </p>
+      </div>
+
+      <div class="rounded-xl border border-notion-border bg-notion-surface/55 p-5 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-xs font-mono">
+          <span class="text-amber-300">⏱️ WATCHERS & HELPERS</span>
+          <span class="text-notion-faint">#80</span>
+        </div>
+        <h3 class="font-semibold text-notion-ink">
+          {isZhCN ? "有变化就运行、灵活调度与长期帮手" : "Change Watchers, Schedules & Helpers"}
+        </h3>
+        <p class="text-sm text-notion-muted leading-relaxed">
+          {isZhCN
+            ? "监听网页、文件夹、IMAP 邮件与日历变化自动触发任务；支持工作日 / 每隔 / 定时一次调度，以及长期帮手委派（delegate / handover）与按需工具裁剪。"
+            : "Trigger runs on webpage, folder, IMAP mail, or calendar changes; schedule weekday, interval, or one-shot jobs; delegate long-lived helpers with scoped tools."}
+        </p>
+      </div>
+
+      <div class="rounded-xl border border-notion-border bg-notion-surface/55 p-5 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-xs font-mono">
+          <span class="text-rose-300">🛡️ REVIEWER · 📱 MOBILE</span>
+          <span class="text-notion-faint">#81 · #82</span>
+        </div>
+        <h3 class="font-semibold text-notion-ink">
+          {isZhCN ? "浏览器审核员与零云端手机操控" : "Consequence Reviewer & Zero-Cloud Mobile"}
+        </h3>
+        <p class="text-sm text-notion-muted leading-relaxed">
+          {isZhCN
+            ? "浏览器里的发送、发布、付款、删除经审核员核对授权且单次放行，并从回复学提醒规则；手机经局域网或 Tailscale 直连看对话、审批、接手与发任务。"
+            : "Reviewer checks authorization before browser sends, publishes, payments, or deletes and learns alert rules from replies; view, approve, and dispatch from your phone over LAN/Tailscale."}
+        </p>
+      </div>
+
+      <div class="rounded-xl border border-notion-border bg-notion-surface/55 p-5 flex flex-col gap-2">
+        <div class="flex items-center justify-between text-xs font-mono">
+          <span class="text-notion-teal">⚡ ENGINE & WINDOWS CRAFT</span>
+          <span class="text-notion-faint">#83 · #84 · #86</span>
+        </div>
+        <h3 class="font-semibold text-notion-ink">
+          {isZhCN ? "Claude 回看不再跳动提速 38% · 零误报" : "38% Faster Claude Repaints & AV-Clean Win"}
+        </h3>
+        <p class="text-sm text-notion-muted leading-relaxed">
+          {isZhCN
+            ? "CSI 3 J 分段重绘期间锁定回看行并复用行缓冲（7.8ms → 4.8ms）；补全去重影；清理 NO_COLOR / CLAUDECODE 透传；Windows 改原生 GDI 截图与注册表 API 消除杀毒误报。"
+            : "Holds scrollback rows across chunked CSI 3 J repaints with row recycling (7.8ms → 4.8ms), eliminates ghost-text double images, strips launcher NO_COLOR/CLAUDECODE, and switches Windows capture to native GDI."}
+        </p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============== MULTI-AGENT ORCHESTRATION, OSC 133 NAVIGATION, REMOTE CORE & UNZOO SYNERGY ============== -->
 <section id="unzoo" class="py-20 border-t border-notion-border relative overflow-hidden">
   <div class="max-w-6xl mx-auto px-6">
     <div class="max-w-3xl">
       <div class="text-xs font-mono uppercase tracking-widest text-amber-400">
-        {isZhCN ? "NEW IN V0.72.0 · 原生多 Agent 竞速工作站 · Remote Core · 165 MCP 工具" : "NEW IN V0.72.0 · NATIVE FLEET ARENA · REMOTE CORE · 165 MCP TOOLS"}
+        {isZhCN ? "MULTI-AGENT ORCHESTRATION · 原生多 Agent 竞速工作站 · Remote Core · 165 MCP 工具" : "MULTI-AGENT ORCHESTRATION · NATIVE FLEET ARENA · REMOTE CORE · 165 MCP TOOLS"}
       </div>
       <h2 class="mt-3 text-3xl sm:text-4xl font-semibold tracking-tight text-notion-ink text-balance">
         {isZhCN
@@ -488,8 +615,8 @@ unterm-cli agent inbox`;
       </h2>
       <p class="mt-4 text-notion-muted leading-relaxed">
         {isZhCN
-          ? "v0.72.0 将多智能体协同彻底原生窗口化：在各自隔离的 Git Worktree 同时拉起 Claude / Codex / Agy 并行解题、实时汇总跨会话 Token 与费用、通过 SSH 隧道直连远端无头 Core，并与 Unzoo 受管浏览器形成「终端 + 浏览器」双引擎闭环。"
-          : "v0.72.0 brings native multi-agent orchestration right into the GPU window: race Claude, Codex, and Agy in isolated Git worktrees, aggregate cross-session token/cost telemetry, attach to remote headless Cores over SSH, and pair over zero-config local MCP with Unzoo Browser."}
+          ? "将多智能体协同彻底原生窗口化：在各自隔离的 Git Worktree 同时拉起 Claude / Codex / Agy 并行解题、实时汇总跨会话 Token 与费用、通过 SSH 隧道直连远端无头 Core，并与 Unzoo 受管浏览器形成「终端 + 浏览器」双引擎闭环。"
+          : "Native multi-agent orchestration right inside the GPU window: race Claude, Codex, and Agy in isolated Git worktrees, aggregate cross-session token/cost telemetry, attach to remote headless Cores over SSH, and pair over zero-config local MCP with Unzoo Browser."}
       </p>
     </div>
 

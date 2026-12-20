@@ -59,7 +59,7 @@ export const UNTERM_VALUES: Record<string, string> = {
   "cmp.r.gpu": "✓",
   "cmp.r.cross": "✓",
   "cmp.r.oss": "✓ MIT",
-  "cmp.r.i18n": "✓ ×9",
+  "cmp.r.i18n": "✓ ×16",
   "cmp.r.price": "$0",
 };
 

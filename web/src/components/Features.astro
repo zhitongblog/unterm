@@ -79,6 +79,12 @@ const demoFlow = [
 // features but with a "v0.12" version chip and a denser tech-paragraph
 // body (these are about what changed, not what exists).
 const whatsnew = [
+  { v: "v0.76.0", title: "whatsnew.update760a.title", body: "whatsnew.update760a.body" },
+  { v: "v0.76.0", title: "whatsnew.update760b.title", body: "whatsnew.update760b.body" },
+  { v: "v0.75.6", title: "whatsnew.update756.title", body: "whatsnew.update756.body" },
+  { v: "v0.75.0", title: "whatsnew.update750.title", body: "whatsnew.update750.body" },
+  { v: "v0.74.0", title: "whatsnew.update740.title", body: "whatsnew.update740.body" },
+  { v: "v0.73.0", title: "whatsnew.update730.title", body: "whatsnew.update730.body" },
   { v: "v0.71.27", title: "whatsnew.update727.title", body: "whatsnew.update727.body" },
   { v: "v0.71.26", title: "whatsnew.update726.title", body: "whatsnew.update726.body" },
   { v: "v0.71.25", title: "whatsnew.update725.title", body: "whatsnew.update725.body" },
@@ -213,7 +219,7 @@ const cmpRows = [
   { row: "cmp.r.gpu",      unterm: "✓",        native: "✗",     warp: "✓",          iterm: "✓",          ghostty: "✓" },
   { row: "cmp.r.cross",    unterm: "✓",        native: "✗",     warp: "✓",          iterm: "macOS",      ghostty: "mac+Linux" },
   { row: "cmp.r.oss",      unterm: "✓ MIT",    native: "✗",     warp: "✗",          iterm: "✓ GPL",      ghostty: "✓ MIT" },
-  { row: "cmp.r.i18n",     unterm: "✓ ×9",     native: "OS",    warp: "en",         iterm: "en",         ghostty: "en" },
+  { row: "cmp.r.i18n",     unterm: "✓ ×16",    native: "OS",    warp: "en",         iterm: "en",         ghostty: "en" },
   { row: "cmp.r.price",    unterm: "$0",       native: "$0",    warp: "cmp.freemium", iterm: "$0",       ghostty: "$0" },
 ];
 
@@ -225,13 +231,14 @@ const cmpRows = [
 const capStats = [
   { n: "165", label: "cap.stat.methods" },
   { n: "30", label: "cap.stat.namespaces" },
-  { n: "34", label: "cap.stat.cli" },
+  { n: "39", label: "cap.stat.cli" },
   { n: "4",  label: "cap.stat.surfaces" },
   { n: "22ms", label: "cap.stat.startup" },
-  { n: "~12k", label: "cap.stat.kernel" },
+  { n: "~18k", label: "cap.stat.kernel" },
 ];
 const capabilities = [
   { icon: "🛩️", title: "cap.cockpit.title", body: "cap.cockpit.body", meta: "cockpit · fleet.* · review.* · agent_session.*", items: "agent.status · cockpit.inbox · agent_session.delegate · agent_session.handover · fleet.launch · review.diff · review.merge · review.rollback", wide: true },
+  { icon: "🧩", title: "cap.runtime.title", body: "cap.runtime.body", meta: "plugins · connectors · watchers · reviewer · mobile", items: "connector-stdio · api-agent · /api/agents/models · watch_mail · watch_calendar · tell_rules · mobile LAN/Tailscale", wide: true },
   { icon: "🪟", title: "cap.session.title",  body: "cap.session.body",  meta: "session.* · 27", items: "create · split · focus · resize · input · destroy · history · idle · cwd" },
   { icon: "👁️", title: "cap.screen.title",   body: "cap.screen.body",   meta: "screen.* · 8",   items: "text · scrollback_text · search · cursor · detect_errors · scroll" },
   { icon: "▶️", title: "cap.exec.title",     body: "cap.exec.body",     meta: "exec.* · 5",     items: "run · run_wait · send · status · cancel · signal.send" },
