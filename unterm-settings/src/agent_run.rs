@@ -46,6 +46,9 @@ fn hosted_args(agent_id: &str) -> Option<&'static [&'static str]> {
         "codex-cli" => Some(&[]),
         "opencode" => Some(&[]),
         "agy" | "antigravity" => Some(&[]),
+        "qwen-code" => Some(&[]),
+        "kimi-code" => Some(&[]),
+        "api" => Some(&["api-agent"]),
         _ => None,
     }
 }
@@ -60,7 +63,11 @@ pub(crate) fn supports_hosted(agent_id: &str) -> bool {
 /// Whether this agent has a governed preset: its own shell off, Unterm's in
 /// its place -- see [`governed_args`] and [`session_env`].
 pub(crate) fn supports_governed(agent_id: &str) -> bool {
-    matches!(agent_id, "claude-code" | "codex-cli" | "opencode")
+    matches!(agent_id, "claude-code" | "codex-cli" | "opencode" | "api")
+}
+
+pub(crate) fn cli_binary_path() -> Option<std::path::PathBuf> {
+    unterm_cli_path()
 }
 
 /// Where `unterm-cli` is: next to this binary (an installed Unterm), one
@@ -70,11 +77,18 @@ fn unterm_cli_path() -> Option<std::path::PathBuf> {
         return path.is_file().then_some(path);
     }
     let exe = std::env::current_exe().ok()?;
-    let name = if cfg!(windows) { "unterm-cli.exe" } else { "unterm-cli" };
+    // Installed under a product's name (Nissewyn's `nissewyn-cli`), the CLI
+    // is not called `unterm-cli`: look for the product's name first, then the
+    // runtime's own (a build tree, a standalone Unterm).
+    let file = |stem: &str| format!("{stem}{}", std::env::consts::EXE_SUFFIX);
+    let names = [
+        file(&unterm_protocol::program_stem(unterm_protocol::Program::Cli)),
+        file("unterm-cli"),
+    ];
     exe.ancestors()
         .skip(1)
         .take(2)
-        .map(|dir| dir.join(name))
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|candidate| candidate.is_file())
 }
 
@@ -83,12 +97,37 @@ fn unzoo_service_path() -> Option<std::path::PathBuf> {
     if let Some(path) = std::env::var_os("UNZOO_SERVICE").map(std::path::PathBuf::from) {
         return path.is_file().then_some(path);
     }
-    let candidates: &[&str] = if cfg!(windows) {
-        &[r"C:\Program Files\Unzoo Browser\services\unzoo-service.exe"]
-    } else {
-        &[]
-    };
-    candidates.iter().map(std::path::PathBuf::from).find(|p| p.is_file())
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    #[cfg(windows)]
+    {
+        candidates.push(std::path::PathBuf::from(
+            r"C:\Program Files\Unzoo Browser\services\unzoo-service.exe",
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(std::path::PathBuf::from(
+            "/Applications/Unzoo Browser.app/Contents/MacOS/unzoo-service",
+        ));
+        if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+            candidates.push(
+                home.join("Applications")
+                    .join("Unzoo Browser.app")
+                    .join("Contents")
+                    .join("MacOS")
+                    .join("unzoo-service"),
+            );
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        candidates.push(std::path::PathBuf::from("/usr/bin/unzoo-service"));
+        candidates.push(std::path::PathBuf::from("/opt/unzoo-browser/unzoo-service"));
+        if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+            candidates.push(home.join(".local").join("bin").join("unzoo-service"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
 }
 
 /// GET /api/console/capabilities — what an agent can use on this machine:
@@ -138,20 +177,34 @@ pub(crate) fn api_client_connect(body: &[u8]) -> Response {
 /// adds its server to every AI client it knows. Its server is its to manage;
 /// this only starts the program that does.
 pub(crate) fn api_client_browser() -> Response {
-    let script = unzoo_service_path()
-        .and_then(|service| service.parent().and_then(|dir| dir.parent()).map(|root| root.join("setup-mcp.ps1")))
-        .filter(|script| script.is_file());
-    let Some(script) = script else {
-        return Response::err(404, "Not Found", "Unzoo Browser's setup (setup-mcp.ps1) was not found");
+    #[cfg(windows)]
+    let (program, script, args): (&str, Option<std::path::PathBuf>, Vec<&str>) = {
+        let script = unzoo_service_path()
+            .and_then(|service| service.parent().and_then(|dir| dir.parent()).map(|root| root.join("setup-mcp.ps1")))
+            .filter(|script| script.is_file());
+        ("powershell", script, vec!["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
     };
-    let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
-        .arg(&script)
-        .arg("-Silent")
-        .stdin(std::process::Stdio::null());
+    #[cfg(not(windows))]
+    let (program, script, args): (&str, Option<std::path::PathBuf>, Vec<&str>) = {
+        let script = unzoo_service_path()
+            .and_then(|service| {
+                service
+                    .parent()
+                    .and_then(|dir| dir.parent())
+                    .map(|contents| contents.join("Resources").join("setup-mcp.sh"))
+            })
+            .filter(|script| script.is_file());
+        ("bash", script, vec![])
+    };
+    let Some(script) = script else {
+        return Response::err(404, "Not Found", "Unzoo Browser's MCP setup script was not found");
+    };
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(&args).arg(&script).stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        cmd.arg("-Silent");
         cmd.creation_flags(0x0800_0000);
     }
     let output = cmd.output();
@@ -181,7 +234,11 @@ const GOVERNED_PROMPT: &str = "This session runs inside Unzoo One. Your own shel
 web fetching are switched off. Run every command through the unterm MCP \
 server: open a terminal with its session.create tool when you need one, run commands with \
 exec.run_wait and read their output from the result. For anything in a web browser use the \
-unzoo MCP tools. Calls that could do harm are shown to the user for approval first; when one is \
+unzoo MCP tools. Prefer the terminal for work on this computer (files, documents, installed programs \
+through their command line or scripting), the browser for websites, and never drive the screen when \
+a command can do it. Sending, publishing, paying and deleting in a browser are checked against what \
+the user asked for and may be shown to them first; do each once, and if you are unsure whether it \
+went through, look before trying again. Calls that could do harm are shown to the user for approval first; when one is \
 refused, say what you needed it for instead of trying another way. When something needs the user \
 themselves (signing in, a captcha, a code sent to their phone, a password or card number), never \
 type it yourself and never ask for it in the chat: call the unterm MCP tool agent_session.handover \
@@ -211,18 +268,49 @@ const HELPERS_PROMPT: &str = "Another agent on this machine can take a self-cont
 /// browser profile chosen for it, and (unless it is a helper) that it may
 /// hand work on.
 fn governed_prompt(browser_profile: Option<&str>, helper: bool) -> String {
-    let mut prompt = format!("{GOVERNED_PROMPT} {DELIVERABLES_NOTE}");
+    let mut prompt = format!("{GOVERNED_PROMPT} {DELIVERABLES_NOTE} {}", super::server::shells_prompt());
     if let Some(profile) = browser_profile.map(str::trim).filter(|p| !p.is_empty()) {
-        if unzoo_service_path().is_some() && profile != super::browser::RESERVED_PROFILE {
+        if unzoo_service_path().is_some() && profile != super::browser::reserved_profile() {
             prompt.push(' ');
             prompt.push_str(&super::browser::profile_instructions(profile));
         }
     }
+    let plugins = super::plugins::prompt();
+    if !plugins.is_empty() {
+        prompt.push(' ');
+        prompt.push_str(&plugins);
+    }
+    let connectors = super::connectors::prompt();
+    if !connectors.is_empty() {
+        prompt.push(' ');
+        prompt.push_str(&connectors);
+    }
     if !helper {
         prompt.push(' ');
         prompt.push_str(HELPERS_PROMPT);
+        let standing = super::console_tasks::standing_helpers().unwrap_or_default();
+        if !standing.is_empty() {
+            prompt.push(' ');
+            prompt.push_str(&standing_prompt(&standing));
+        }
     }
     prompt
+}
+
+/// The standing helpers a hub may hand work to: tasks that keep their own
+/// conversation, so the helper remembers what it did there before.
+fn standing_prompt(helpers: &[super::console_tasks::StandingHelper]) -> String {
+    let listed: Vec<String> = helpers
+        .iter()
+        .take(20)
+        .map(|h| format!("{:?} (helper: {:?}, agent {})", h.title.chars().take(80).collect::<String>(), h.id, h.agent))
+        .collect();
+    format!(
+        "Standing helpers also work here, each looking after one job and remembering its earlier work: {}. \
+When the work belongs to one of them, hand it over with agent_session.delegate and helper (instead of agent) set to its id; \
+it continues its own conversation and its report comes back to you.",
+        listed.join("; ")
+    )
 }
 
 /// What a governed agent is given in place of its own shell: Unterm's MCP
@@ -236,19 +324,30 @@ fn governed_prompt(browser_profile: Option<&str>, helper: bool) -> String {
 /// [`AGENT_BROWSER_TOOLS`]): every tool listed is described to the model on
 /// every request, and all of them together came to some 50,000 tokens.
 /// A helper is not given `agent_session.delegate`: it does not hand on.
-fn governed_servers(helper: bool) -> Result<Vec<(&'static str, String, Vec<String>)>, String> {
+fn governed_servers(helper: bool) -> Result<Vec<super::plugins::McpMount>, String> {
     let cli = unterm_cli_path()
         .ok_or("governed mode needs unterm-cli next to this Unterm (or UNTERM_CLI) to mount Unterm's MCP")?;
     let cli = cli.display().to_string();
     let terminal: Vec<&str> =
         AGENT_TERMINAL_TOOLS.iter().copied().filter(|tool| !helper || *tool != "agent_session.delegate").collect();
-    let mut servers = vec![("unterm", cli.clone(), vec!["mcp-stdio".to_string(), "--tools".to_string(), terminal.join(",")])];
+    let mount = |name: &str, command: String, args: Vec<String>| super::plugins::McpMount {
+        name: name.to_string(),
+        command,
+        args,
+        env: Vec::new(),
+    };
+    let mut servers = vec![mount("unterm", cli.clone(), vec!["mcp-stdio".to_string(), "--tools".to_string(), terminal.join(",")])];
     if let Some(unzoo) = unzoo_service_path() {
         let mut args = vec!["mcp-trim".to_string(), "--keep".to_string(), AGENT_BROWSER_TOOLS.join(","), "--".to_string()];
         args.push(unzoo.display().to_string());
-        args.extend(["--mcp", "stdio", "--client", super::browser::CLIENT].map(str::to_string));
-        servers.push(("unzoo", cli, args));
+        args.extend(["--mcp".to_string(), "stdio".into(), "--client".into(), super::browser::client()]);
+        servers.push(mount("unzoo", cli.clone(), args));
     }
+    // The plugins the person turned on, with their own tools.
+    servers.extend(super::plugins::mcp_servers());
+    // The services the person connected, each through the CLI's bridge,
+    // which holds the key so the agent never does.
+    servers.extend(super::connectors::mcp_servers(&cli));
     Ok(servers)
 }
 
@@ -315,8 +414,12 @@ fn governed_args(agent_id: &str, browser_profile: Option<&str>, helper: bool) ->
     match agent_id {
         "claude-code" => {
             let mut mounted = serde_json::Map::new();
-            for (name, command, args) in &servers {
-                mounted.insert((*name).into(), json!({"type": "stdio", "command": command, "args": args}));
+            for server in &servers {
+                let mut spec = json!({"type": "stdio", "command": server.command, "args": server.args});
+                if !server.env.is_empty() {
+                    spec["env"] = Value::Object(server.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+                }
+                mounted.insert(server.name.clone(), spec);
             }
             Ok(vec![
                 "-p".into(),
@@ -328,12 +431,35 @@ fn governed_args(agent_id: &str, browser_profile: Option<&str>, helper: bool) ->
                 prompt,
             ])
         }
+        "api" => {
+            let mut mounted = serde_json::Map::new();
+            for server in &servers {
+                let mut spec = json!({"type": "stdio", "command": server.command, "args": server.args});
+                if !server.env.is_empty() {
+                    spec["env"] = Value::Object(server.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+                }
+                mounted.insert(server.name.clone(), spec);
+            }
+            Ok(vec![
+                "api-agent".into(),
+                "--mcp-config".into(),
+                json!({"mcpServers": mounted}).to_string(),
+                "--append-system-prompt".into(),
+                prompt,
+            ])
+        }
         "codex-cli" => {
             let mut out = Vec::new();
-            for (name, command, args) in &servers {
-                out.extend(["-c".to_string(), format!("mcp_servers.{name}.command={}", toml_string(command))]);
-                out.extend(["-c".to_string(), format!("mcp_servers.{name}.args={}", json!(args))]);
+            for server in &servers {
+                let name = &server.name;
+                out.extend(["-c".to_string(), format!("mcp_servers.{name}.command={}", toml_string(&server.command))]);
+                out.extend(["-c".to_string(), format!("mcp_servers.{name}.args={}", json!(server.args))]);
                 out.extend(["-c".to_string(), format!("mcp_servers.{name}.env_vars={}", json!(CODEX_PASSES_ON))]);
+                if !server.env.is_empty() {
+                    // A TOML inline table: key = "value", each value a JSON string literal.
+                    let table: Vec<String> = server.env.iter().map(|(k, v)| format!("{k} = {}", toml_string(v))).collect();
+                    out.extend(["-c".to_string(), format!("mcp_servers.{name}.env={{{}}}", table.join(", "))]);
+                }
             }
             for tool in CODEX_OWN_TOOLS {
                 out.extend(["--disable".to_string(), tool.to_string()]);
@@ -350,10 +476,19 @@ fn governed_args(agent_id: &str, browser_profile: Option<&str>, helper: bool) ->
 /// instructions file (OpenCode takes instructions only from files).
 fn opencode_governed(browser_profile: Option<&str>, helper: bool) -> Result<Value, String> {
     let mut mcp = serde_json::Map::new();
-    for (name, command, args) in governed_servers(helper)? {
-        let mut words = vec![command];
-        words.extend(args);
-        mcp.insert(name.into(), json!({"type": "local", "command": words, "enabled": true}));
+    // OpenCode runs MCP tools without asking unless told to, so a command
+    // in Unterm's terminal would never reach the inbox: ask for every tool
+    // of the mounted servers, and the host judges each by its risk.
+    let mut permission = serde_json::Map::new();
+    for server in governed_servers(helper)? {
+        let mut words = vec![server.command.clone()];
+        words.extend(server.args.iter().cloned());
+        let mut spec = json!({"type": "local", "command": words, "enabled": true});
+        if !server.env.is_empty() {
+            spec["environment"] = Value::Object(server.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect());
+        }
+        mcp.insert(server.name.clone(), spec);
+        permission.insert(format!("{}_*", server.name), json!("ask"));
     }
     let file = unterm_protocol::state_path(format!(
         "governed/opencode-{}.md",
@@ -367,6 +502,7 @@ fn opencode_governed(browser_profile: Option<&str>, helper: bool) -> Result<Valu
     Ok(json!({
         "mcp": mcp,
         "tools": {"bash": false, "webfetch": false},
+        "permission": permission,
         "instructions": [file.display().to_string()],
     }))
 }
@@ -410,16 +546,24 @@ pub(crate) fn agent_of(adapter: &str) -> Option<&'static str> {
         "codex" => Some("codex-cli"),
         "opencode" => Some("opencode"),
         "agy" => Some("agy"),
+        "qwen" => Some("qwen-code"),
+        "kimi" => Some("kimi-code"),
         _ => None,
     }
 }
 
+pub(crate) fn adapter_name(agent_id: &str) -> &'static str {
+    adapter_of(agent_id)
+}
+
 fn adapter_of(agent_id: &str) -> &'static str {
     match agent_id {
-        "claude-code" => "claude",
+        "claude-code" | "api" => "claude",
         "codex-cli" => "codex",
         "opencode" => "opencode",
         "agy" | "antigravity" => "agy",
+        "qwen-code" => "qwen",
+        "kimi-code" => "kimi",
         _ => "generic",
     }
 }
@@ -487,6 +631,19 @@ pub(crate) fn start_session(handler: &McpHandler, body: &Value) -> Result<Value,
         }
         params.insert("cwd".into(), json!(cwd));
     }
+    // What the person said, for the reviewer of a sending step: given by
+    // the console's task runner, else the prompt itself when the person
+    // started it here. A helper's prompt is another agent's words.
+    match body.get("person_words") {
+        Some(Value::String(words)) => {
+            params.insert("person_words".into(), json!(words));
+        }
+        Some(_) => {}
+        None if !helper => {
+            params.insert("person_words".into(), json!(prompt));
+        }
+        None => {}
+    }
     // Carried onto every event and log line, so the console can thread them
     // back onto the task they belong to.
     for key in ["task_id", "run_id", "step_id", "idempotency_key"] {
@@ -520,9 +677,8 @@ pub(crate) fn session_command(agent_id: &str, body: &Value) -> Result<Vec<Value>
         let helper = body.get("helper").and_then(Value::as_bool).unwrap_or(false);
         match governed_args(agent_id, string_field(body, "browser_profile"), helper) {
             Ok(mut governed) => {
-                // Claude's preset is its whole command line; the others add
-                // theirs to the hosted mode's own arguments.
-                if agent_id != "claude-code" {
+                // Claude and built-in API presets carry their full command line.
+                if agent_id != "claude-code" && agent_id != "api" {
                     let mut all: Vec<String> = hosted_args(agent_id).unwrap_or(&[]).iter().map(|a| a.to_string()).collect();
                     all.append(&mut governed);
                     governed = all;
@@ -624,6 +780,8 @@ pub fn api_session_act(handler: &McpHandler, method: &str, body: &[u8]) -> Respo
     }
     if let Some(text) = string_field(&body, "text") {
         params.insert("text".into(), json!(text));
+        // Typed into the console or the phone: the person's own words.
+        params.insert("from_person".into(), json!(true));
     }
     if let Some(grace) = body.get("grace_ms").and_then(Value::as_u64) {
         params.insert("grace_ms".into(), json!(grace));
@@ -837,6 +995,48 @@ mod tests {
     }
 
     #[test]
+    fn an_enabled_plugins_tools_are_mounted_and_named_in_the_prompt() {
+        let _env = crate::test_env::EnvGuard::new();
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join(if cfg!(windows) { "unterm-cli.exe" } else { "unterm-cli" });
+        std::fs::write(&cli, b"").unwrap();
+        std::env::set_var("UNTERM_CLI", &cli);
+        std::env::set_var("UNTERM_STATE_DIR", dir.path());
+        let plugin = dir.path().join("notes");
+        std::fs::create_dir_all(&plugin).unwrap();
+        std::fs::write(
+            plugin.join("unzoo-plugin.json"),
+            r#"{"id": "notes", "name": "Notes", "description": "keeps notes",
+                "mcp": {"command": ["python", "{dir}/mcp_server.py"], "tools": {"list_notes": "read"}}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.path().join("plugins")).unwrap();
+        let registry = json!({"plugins": [{"id": "notes", "dir": plugin.display().to_string(), "enabled": true}]});
+        std::fs::write(dir.path().join("plugins/registry.json"), registry.to_string()).unwrap();
+
+        let args = governed_args("claude-code", None, false).unwrap();
+        let at = |flag: &str| args.iter().position(|a| a == flag).map(|i| args[i + 1].clone());
+        let config: Value = serde_json::from_str(&at("--mcp-config").unwrap()).unwrap();
+        let mounted = &config["mcpServers"]["plugin_notes"];
+        assert_eq!(mounted["command"], "python");
+        assert_eq!(mounted["args"][0], format!("{}/mcp_server.py", plugin.display()));
+        // The tools see the same data folder and roles as the plugin's own program.
+        assert_eq!(mounted["env"]["UNZOO_PLUGIN_ID"], "notes");
+        assert!(mounted["env"]["UNZOO_PLUGIN_DATA"].as_str().unwrap().replace('\\', "/").ends_with("plugins/notes/data"));
+        assert!(at("--append-system-prompt").unwrap().contains("Notes (tools plugin_notes__*): keeps notes"));
+        let codex = governed_args("codex-cli", None, false).unwrap();
+        assert!(codex.iter().any(|a| a.starts_with("mcp_servers.plugin_notes.command=")));
+        assert!(codex.iter().any(|a| a.starts_with("mcp_servers.plugin_notes.env={UNZOO_PLUGIN_ID = \"notes\"")));
+
+        // Turned off, it is gone.
+        let registry = json!({"plugins": [{"id": "notes", "dir": plugin.display().to_string(), "enabled": false}]});
+        std::fs::write(dir.path().join("plugins/registry.json"), registry.to_string()).unwrap();
+        let args = governed_args("claude-code", None, false).unwrap();
+        assert!(!args.iter().any(|a| a.contains("plugin_notes")));
+        std::env::remove_var("UNTERM_STATE_DIR");
+    }
+
+    #[test]
     fn the_governed_preset_switches_the_shell_off_and_mounts_unterm() {
         let _env = crate::test_env::EnvGuard::new();
         let dir = tempfile::tempdir().unwrap();
@@ -893,10 +1093,10 @@ mod tests {
         assert!(!kept.contains(&"human_click"));
         assert_eq!(browser[3], "--");
         assert_eq!(browser[4], unzoo.display().to_string());
-        assert_eq!(browser.as_array().unwrap()[5..].to_vec(), vec![json!("--mcp"), json!("stdio"), json!("--client"), json!("unzoo-one-agent")]);
+        assert_eq!(browser.as_array().unwrap()[5..].to_vec(), vec![json!("--mcp"), json!("stdio"), json!("--client"), json!(super::super::browser::client())]);
         assert!(!prompt_of(&own).contains("profile_id"));
         // Its own reserved profile needs no instructions either.
-        let reserved = governed_args("claude-code", Some(super::super::browser::RESERVED_PROFILE), false).unwrap();
+        let reserved = governed_args("claude-code", Some(super::super::browser::reserved_profile().as_str()), false).unwrap();
         assert!(!prompt_of(&reserved).contains("profile_id"));
         // A chosen one is named on every call, in tabs the agent opened.
         let chosen = governed_args("claude-code", Some("default"), false).unwrap();
@@ -935,7 +1135,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<String>(&value("mcp_servers.unzoo.command")).unwrap(), cli.display().to_string());
         let browser: Vec<String> = serde_json::from_str(&value("mcp_servers.unzoo.args")).unwrap();
         assert_eq!(browser[0], "mcp-trim");
-        assert_eq!(browser[4..], [unzoo.display().to_string(), "--mcp".into(), "stdio".into(), "--client".into(), "unzoo-one-agent".into()]);
+        assert_eq!(browser[4..], [unzoo.display().to_string(), "--mcp".into(), "stdio".into(), "--client".into(), super::super::browser::client()]);
         let told: String = serde_json::from_str(&value("developer_instructions")).unwrap();
         assert!(told.contains("exec.run_wait") && told.contains("profile_id=\"default\"") && told.contains("agent_session.delegate"));
         assert!(!governed_args("codex-cli", None, true).unwrap().iter().any(|a| a.contains("agent_session.delegate")),
@@ -962,6 +1162,7 @@ mod tests {
         let config = opencode_governed(None, false).unwrap();
         assert_eq!(config["mcp"]["unterm"]["command"].as_array().unwrap()[..2].to_vec(), vec![json!(cli.display().to_string()), json!("mcp-stdio")]);
         assert_eq!(config["tools"], json!({"bash": false, "webfetch": false}));
+        assert_eq!(config["permission"], json!({"unterm_*": "ask"}), "its terminal's commands come to the inbox");
         let file = config["instructions"][0].as_str().unwrap();
         assert!(std::fs::read_to_string(file).unwrap().contains("exec.run_wait"));
         let env = session_env("opencode", true, None, false).unwrap();

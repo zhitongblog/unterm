@@ -10,6 +10,7 @@ use clap::{Parser, ValueHint};
 use clap_complete::{generate as generate_completion, shells::Shell};
 
 mod agent;
+mod api_agent;
 mod client;
 mod cockpit_hooks;
 mod exec;
@@ -20,6 +21,12 @@ mod lang;
 mod legacy;
 mod mcp_stdio;
 mod mcp_trim;
+
+#[derive(Debug, clap::Args, Clone)]
+pub struct ConnectorStdioCommand {
+    /// The connector's id, as Settings › Connectors set it up.
+    pub id: String,
+}
 mod output;
 mod policy;
 mod provider;
@@ -338,6 +345,18 @@ enum SubCommand {
     McpTrim(mcp_trim::McpTrimCommand),
 
     #[command(
+        name = "connector-stdio",
+        about = "Run a connected service (Settings › Connectors) as an MCP stdio server. Holds the service's key, so the agent that starts it never sees it."
+    )]
+    ConnectorStdio(ConnectorStdioCommand),
+
+    #[command(
+        name = "api-agent",
+        about = "Run the built-in OpenAI/Anthropic-compatible API agent over stream-json."
+    )]
+    ApiAgent(api_agent::ApiAgentCommand),
+
+    #[command(
         name = "quit",
         about = "Quit every Unterm window and the Core (ending its sessions), \
                  wait until they are gone, and exit non-zero if anything survived"
@@ -463,6 +482,8 @@ fn main() -> Result<()> {
         SubCommand::SetupAi(cmd) => run_setup_ai(cmd, opts.json),
         SubCommand::McpStdio(cmd) => run_mcp_stdio(cmd),
         SubCommand::McpTrim(cmd) => mcp_trim::run(cmd),
+        SubCommand::ConnectorStdio(cmd) => unterm_settings::connectors::run_stdio(&cmd.id),
+        SubCommand::ApiAgent(cmd) => api_agent::run(cmd),
         SubCommand::Quit(cmd) => quit::run(cmd, opts.json),
         SubCommand::Update(cmd) => update::run(cmd, opts.json),
         SubCommand::Cli(cmd) => legacy::run_cli(cmd, opts.json),
@@ -592,21 +613,7 @@ fn run_start(
             );
         }
     }
-    let current = std::env::current_exe().context("locating unterm-cli executable")?;
-    let sibling = current.with_file_name(if cfg!(windows) {
-        "unterm.exe"
-    } else {
-        "unterm"
-    });
-    let program = if sibling.is_file() {
-        sibling
-    } else {
-        std::path::PathBuf::from(if cfg!(windows) {
-            "unterm.exe"
-        } else {
-            "unterm"
-        })
-    };
+    let program = unterm_protocol::program_path(unterm_protocol::Program::Terminal);
     let mut launch = std::process::Command::new(&program);
     launch.arg("start");
     if let Some(cwd) = cwd {

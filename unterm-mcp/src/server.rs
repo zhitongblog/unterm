@@ -108,11 +108,13 @@ pub fn maybe_register_ai_agents() {
             // pattern as the Web Settings "copy launch command" path).
             // EXE_SUFFIX makes this find `unterm-cli.exe` on Windows, not just
             // bare `unterm-cli`. Fall back to a PATH lookup otherwise.
-            let cli_name = format!("unterm-cli{}", std::env::consts::EXE_SUFFIX);
-            let cli_path = std::env::current_exe()
-                .ok()
-                .and_then(|exe| exe.parent().map(|d| d.join(&cli_name)))
-                .filter(|p| p.exists())
+            // `program_path` knows the name a product that ships the runtime
+            // gives its CLI (`<product>-cli`), and falls back to the bare name
+            // for a PATH lookup when nothing is installed beside us.
+            let found = unterm_protocol::program_path(unterm_protocol::Program::Cli);
+            let cli_name = found.to_string_lossy().to_string();
+            let cli_path = Some(found.clone())
+                .filter(|p| p.is_file())
                 .map(|p| clean_canonical_path(&p));
 
             // Never let a local `cargo run` / `cargo test` build under
@@ -143,7 +145,7 @@ pub fn maybe_register_ai_agents() {
 
             let cli = cli_path
                 .map(|p| p.into_os_string())
-                .unwrap_or_else(|| std::ffi::OsString::from(cli_name));
+                .unwrap_or_else(|| found.into_os_string());
 
             let mut cmd = std::process::Command::new(&cli);
             cmd.arg("setup-ai")
