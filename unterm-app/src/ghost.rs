@@ -139,6 +139,51 @@ pub fn is_accept_key(key: &Key, ctrl: bool, shift: bool, alt: bool) -> bool {
 
 /// Keep the overlay within the focused pane, measuring terminal columns rather
 /// than Unicode scalar values so CJK and emoji do not spill into a neighbour.
+/// Whether the cells a prediction would cover are empty.
+///
+/// The prediction is drawn over the grid with no background of its own, so
+/// anything already in those cells shows through it. Usually that is the
+/// shell's own prediction: PSReadLine (on by default in PowerShell 7), fish
+/// and zsh-autosuggestions draw theirs in exactly the same place, and since
+/// ours is preloaded from the same shell history they often suggest the very
+/// same text -- two greys a fraction apart, which reads as a double image.
+/// When the shell is already showing something there, it wins.
+pub fn cells_are_free(cells: &[unterm_engine::StyledCell], from: usize, columns: usize) -> bool {
+    cells
+        .iter()
+        .skip(from)
+        .take(columns)
+        .all(|cell| cell.ch == ' ' || cell.ch == '\0')
+}
+
+/// Whether the screen has caught up with the keys the prediction is for: the
+/// text just before the cursor ends with what the predictor thinks is typed.
+///
+/// The predictor hears a key the moment it is pressed; the shell echoes it a
+/// few milliseconds later. Drawn in between, the prediction for `c` lands at
+/// the cursor that has not moved yet -- `laude --dangerously-skip-...` where
+/// `claude` should be -- and typing fast strings those frames together into
+/// grey text with letters doubled or missing. The same check keeps a
+/// prediction off a line the predictor has lost track of (edited by a
+/// completion menu, recalled from history, rewritten by the shell).
+pub fn echo_matches(cells: &[unterm_engine::StyledCell], cursor_x: usize, input: &str) -> bool {
+    if input.is_empty() {
+        return false;
+    }
+    let before: String = cells
+        .iter()
+        .take(cursor_x)
+        .filter(|cell| cell.width > 0)
+        .map(|cell| if cell.ch == '\0' { ' ' } else { cell.ch })
+        .collect();
+    if before.ends_with(input) {
+        return true;
+    }
+    // A command longer than what is left of the row wrapped onto it: what
+    // the row holds must then be the end of the command.
+    !before.is_empty() && input.chars().count() > before.chars().count() && input.ends_with(&before)
+}
+
 pub fn truncate_to_columns(text: &str, max_columns: usize) -> String {
     let mut used = 0usize;
     text.chars()
@@ -296,6 +341,41 @@ mod tests {
             false,
             false
         ));
+    }
+
+    fn cells(text: &str) -> Vec<unterm_engine::StyledCell> {
+        text.chars()
+            .map(|ch| unterm_engine::StyledCell::new(ch, Default::default(), 1))
+            .collect()
+    }
+
+    #[test]
+    fn a_prediction_gives_way_to_what_the_shell_already_shows() {
+        // `PS> git st` with PSReadLine's own grey `atus` after the cursor.
+        let line = cells("PS> git status      ");
+        assert!(!cells_are_free(&line, 10, 4), "the shell's prediction is there");
+        // Nothing after the cursor: ours may draw.
+        let line = cells("PS> git st          ");
+        assert!(cells_are_free(&line, 10, 4));
+        // A row shorter than the prediction counts its missing cells as empty.
+        assert!(cells_are_free(&cells("PS> git st"), 10, 4));
+    }
+
+    #[test]
+    fn a_prediction_waits_for_the_shell_to_echo_the_key() {
+        // `c` pressed, not echoed yet: the cursor still sits after the prompt.
+        let line = cells("PS> ");
+        assert!(!echo_matches(&line, 4, "c"));
+        // Echoed: now the prediction belongs at the cursor.
+        let line = cells("PS> c");
+        assert!(echo_matches(&line, 5, "c"));
+        assert!(echo_matches(&cells("PS> claude "), 11, "claude "));
+        // The predictor lost track of the line: nothing is drawn.
+        assert!(!echo_matches(&cells("PS> git status"), 14, "claude"));
+        // Nothing typed, nothing to predict.
+        assert!(!echo_matches(&cells("PS> "), 4, ""));
+        // A long command wrapped onto this row.
+        assert!(echo_matches(&cells("--dangerously"), 13, "claude --dangerously"));
     }
 
     #[test]

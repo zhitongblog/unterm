@@ -69,6 +69,13 @@
 )
 
 $ErrorActionPreference = "Stop"
+# The probe writes UTF-8. PowerShell decodes a native program's output with
+# the console code page, which on a Chinese / Japanese / Korean Windows is
+# GBK / Shift-JIS / UHC: the banner cmd.exe prints (`[版本 10.0...]`) then
+# decoded into bytes that swallowed a closing quote, and the JSON smoke failed
+# before a single benchmark ran.
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
 $EngineDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Resolve-Path (Join-Path $EngineDir "..")

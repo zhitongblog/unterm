@@ -3867,9 +3867,10 @@ impl App {
     fn sidebar_selection_fill(&self, active: bool) -> [f32; 4] {
         let chrome = self.chrome();
         if active {
-            // Subtle warm-amber frosted glass tint matching SoloMD × Liquid Obsidian
-            let tint = if chrome.is_light { 0.06 } else { 0.09 };
-            mix(chrome.selected_bg, chrome.focus_rail, tint)
+            // Neutral. The amber pill already says which row is in front;
+            // tinting the whole card amber as well turned it a muddy brown
+            // (`#5a4e42`) and spent the accent DESIGN.md keeps for attention.
+            chrome.selected_bg
         } else {
             chrome.hover_bg
         }
@@ -3892,17 +3893,7 @@ impl App {
         let inset = (4.0 * pt).round().max(3.0);
         let pill_x = tile_left + inset;
         let pill_y = (tile_top + (tile_height - tall) / 2.0).round();
-        // Soft vertical ambient glow behind the warm-orange selection pill
-        let mut glow = self.chrome().focus_rail;
-        glow[3] = 0.22;
-        quads.backgrounds.extend(unterm_render::rounded::panel(
-            pill_x - 2.0 * pt,
-            pill_y - 2.0 * pt,
-            wide + 4.0 * pt,
-            tall + 4.0 * pt,
-            (wide + 4.0 * pt) / 2.0,
-            glow,
-        ));
+        // A crisp pill, no halo: the glow behind it only blurred its edge.
         quads.backgrounds.extend(unterm_render::rounded::panel(
             pill_x,
             pill_y,
@@ -4023,12 +4014,11 @@ impl App {
                 let wide = self.chrome_width(&glyph);
                 let icon_left = (left + (width - wide) / 2.0).round();
                 let icon_top = (tile_top + (tile_height - line) / 2.0 + nudge).round();
-                let color = if crate::sidebar::is_agent_icon(*icon) {
-                    let mut c = chrome.focus_rail;
-                    if !*active && !hovered {
-                        c[3] = 0.86;
-                    }
-                    c
+                // Amber only on the agent in front; a column of amber marks
+                // spent the accent on every Claude tab at once. What an agent
+                // is doing is the status badge's job, not the icon's.
+                let color = if crate::sidebar::is_agent_icon(*icon) && *active {
+                    chrome.focus_rail
                 } else if *active || hovered {
                     foreground
                 } else {
@@ -5188,18 +5178,9 @@ impl App {
                         && self.window.pointer.1 >= tile_top
                         && self.window.pointer.1 < tile_top + tile_height;
                     if *active || hovered {
-                        if *active {
-                            let mut active_rim = chrome.focus_rail;
-                            active_rim[3] = if chrome.is_light { 0.42 } else { 0.38 };
-                            quads.backgrounds.extend(unterm_render::rounded::panel(
-                                row_left - 1.0,
-                                tile_top - 1.0,
-                                row_width + 2.0,
-                                tile_height + 2.0,
-                                radius + 1.0,
-                                active_rim,
-                            ));
-                        }
+                        // No amber rim: with the pill and a rim both in
+                        // accent, the card went back to being the loudest
+                        // shape in the window.
                         quads.backgrounds.extend(unterm_render::rounded::panel(
                             row_left,
                             tile_top,
@@ -5215,7 +5196,7 @@ impl App {
                                 top: tile_top,
                                 width: row_width - radius * 2.0,
                                 height: 1.0,
-                                color: [1.0, 0.96, 0.90, 0.16],
+                                color: [1.0, 0.98, 0.95, 0.07],
                             });
                         }
                     }
@@ -5265,10 +5246,15 @@ impl App {
                     // warm-orange agent mark.
                     let icon_left = row_left + 13.0 * pt;
                     if crate::sidebar::is_agent_icon(*icon) {
-                        let mut c = chrome.focus_rail;
-                        if !*active && !hovered {
-                            c[3] = 0.86;
-                        }
+                        // Amber on the row in front only (see the rail):
+                        // the badge at the row's end carries the state.
+                        let c = if *active {
+                            chrome.focus_rail
+                        } else if hovered {
+                            foreground
+                        } else {
+                            chrome.dim_text
+                        };
                         self.append_chrome(&icon.to_string(), c, (icon_left, first_top), quads);
                     }
                     let text_left = icon_left + agent_icon_gutter;
@@ -5776,25 +5762,37 @@ impl App {
                     ));
                     let dot_x = pill_left + pad_x;
                     let dot_y = pill_top + ((pill_h - dot_d) / 2.0).round();
-                    // Soft ambient halo behind the glowing status dot
-                    let halo_d = dot_d + (4.0 * pt).round();
-                    let mut halo = chrome.focus_rail;
-                    halo[3] = 0.28;
-                    quads.backgrounds.extend(unterm_render::rounded::panel(
-                        dot_x - (halo_d - dot_d) / 2.0,
-                        dot_y - (halo_d - dot_d) / 2.0,
-                        halo_d,
-                        halo_d,
-                        halo_d / 2.0,
-                        halo,
-                    ));
+                    // Quiet by default, luminous when an agent needs you
+                    // (DESIGN.md §1): the dot is muted ink until something
+                    // is waiting, and only then amber with its halo.
+                    let agent_waiting = crate::cockpit::attention_count(
+                        &unterm_services::cockpit::status::snapshot(),
+                    ) > 0;
+                    let dot_color = if agent_waiting {
+                        let halo_d = dot_d + (4.0 * pt).round();
+                        let mut halo = chrome.focus_rail;
+                        halo[3] = 0.28;
+                        quads.backgrounds.extend(unterm_render::rounded::panel(
+                            dot_x - (halo_d - dot_d) / 2.0,
+                            dot_y - (halo_d - dot_d) / 2.0,
+                            halo_d,
+                            halo_d,
+                            halo_d / 2.0,
+                            halo,
+                        ));
+                        chrome.focus_rail
+                    } else {
+                        let mut quiet = chrome.dim_text;
+                        quiet[3] *= 0.6;
+                        quiet
+                    };
                     quads.backgrounds.extend(unterm_render::rounded::panel(
                         dot_x,
                         dot_y,
                         dot_d,
                         dot_d,
                         dot_d / 2.0,
-                        chrome.focus_rail,
+                        dot_color,
                     ));
                     let text_x = dot_x + dot_d + dot_gap;
                     let title_nudge = if cfg!(target_os = "macos") { -1.5 } else { -1.2 };
@@ -6999,7 +6997,7 @@ impl App {
         if !crate::ghost::pane_takes_predictions(pane as u64) {
             return;
         }
-        let Some((_input, ghost)) = unterm_services::ghost_text::current_ghost(pane as u64) else {
+        let Some((input, ghost)) = unterm_services::ghost_text::current_ghost(pane as u64) else {
             return;
         };
         let Ok(snapshot) = self.engine.styled_screen(pane) else {
@@ -7025,6 +7023,20 @@ impl App {
         let available = pane_cols.saturating_sub(snapshot.cursor.x);
         let ghost = crate::ghost::truncate_to_columns(&ghost, available);
         if ghost.is_empty() {
+            return;
+        }
+        let columns: usize = ghost.chars().map(|ch| {
+            let mut buf = [0u8; 4];
+            termwiz::cell::unicode_column_width(ch.encode_utf8(&mut buf), None)
+        }).sum();
+        let Some(line) = snapshot.lines.get(row) else {
+            return;
+        };
+        // The shell has echoed what the prediction is for, and is not
+        // already showing its own prediction in those cells.
+        if !crate::ghost::echo_matches(&line.cells, snapshot.cursor.x, &input)
+            || !crate::ghost::cells_are_free(&line.cells, snapshot.cursor.x, columns)
+        {
             return;
         }
         let metrics = self.window.font.metrics();
