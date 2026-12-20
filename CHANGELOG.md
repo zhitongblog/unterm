@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.76.1 — 2026-12-20
+
+### Fixed
+
+- **Windows ConPTY Freeze & Unresponsive Tab Clicking (`unterm-engine`, `unterm-app`).**
+  - Moved `ResizePseudoConsole()` (`ResizeSession`) and `ClosePseudoConsole()` (`DestroySession`, dropped off-thread on `pty-teardown`) out from under the global `NextCoreRuntime::write()` lock so a blocked `conhost.exe` pipe on one pane can no longer deadlock the entire `unterm-core` process.
+  - Decoupled PTY terminal-query replies from `handles.screen.lock()` and the PTY output reader thread via a bounded non-blocking channel (`sync_channel(64)` → `next-core-pty-reply`), eliminating ConPTY reader/writer pipe deadlocks.
+  - Moved Core-mode `focus_session`, `resize_session`, terminal colors, and cell pixel-size RPCs onto a dedicated coalescing `unterm-control-rpc` worker with its own Core connection, making tab clicks instant and non-blocking on the GUI thread.
+  - Cleared any stuck `occluded` state upon direct mouse clicks or keyboard input so Windows restore/lock transitions can never silently suppress tab-switch redraws.
+- **IME Candidate Selection Failure After >2s Pause or Paging (`unterm-app/src/window.rs`).**
+  - Handled Windows `VK_PROCESSKEY` (`NamedKey::Process`) before any preedit sweep so active IME candidate selection is never torn down.
+  - Removed the unconditional 2-second preedit timeout that called `set_ime_allowed(false)` mid-selection whenever a user paused or paged through CJK candidates; on macOS, orphan preedit cleanup now runs only after an actual `ime_watch` input-source switch followed by 300ms of IME silence.
+
 ## v0.76.0 — 2026-12-20
 
 ### Added
