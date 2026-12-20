@@ -26,10 +26,13 @@ pub(in crate::next_core) fn execute_mutation(command: RuntimeCommand) -> Result<
             pane_id,
             cols,
             rows,
-        } => with_current_mut(|state| {
-            let session = session_registry::session_mut(state, pane_id)?;
-            session_runtime::resize_session(session, cols, rows)
-        }),
+        } => {
+            let master = with_current_mut(|state| {
+                let session = session_registry::session_mut(state, pane_id)?;
+                session_runtime::prepare_resize_session(session, cols, rows)
+            })?;
+            session_runtime::apply_pty_resize(&master, cols, rows)
+        }
         RuntimeCommand::SetSplitRatio {
             pane_id,
             first_ratio,
@@ -41,7 +44,15 @@ pub(in crate::next_core) fn execute_mutation(command: RuntimeCommand) -> Result<
             Ok(())
         }),
         RuntimeCommand::DestroySession { pane_id } => {
-            with_current_mut(|state| session_registry::destroy(state, pane_id))
+            let session = with_current_mut(|state| session_registry::destroy(state, pane_id))?;
+            // Terminate the child outside the runtime write lock, then drop the
+            // PTY master (`ClosePseudoConsole` on Windows) off-thread so a stuck
+            // conhost can never wedge `NextCoreRuntime` or the GUI.
+            session.child.lock().kill().ok();
+            let _ = std::thread::Builder::new()
+                .name(format!("pty-teardown-{pane_id}"))
+                .spawn(move || drop(session));
+            Ok(())
         }
         _ => bail!("runtime session executor expected focus/resize/ratio/destroy command"),
     }

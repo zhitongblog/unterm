@@ -152,7 +152,7 @@ mod tests {
                 },
             },
             root_pid: child.process_id(),
-            master: Mutex::new(pair.master),
+            master: Arc::new(Mutex::new(pair.master)),
             child: Arc::new(Mutex::new(child)),
             writer,
             output: Arc::new(Mutex::new(super::super::pty_io::OutputLog::default())),

@@ -3,7 +3,11 @@ use super::{
     NextCoreScreen, MAX_OUTPUT_BYTES,
 };
 use parking_lot::Mutex;
-use std::{io::Write, sync::Arc, time::Instant};
+use std::{
+    io::Write,
+    sync::{mpsc::SyncSender, Arc},
+    time::Instant,
+};
 
 pub(super) struct OutputHandles<'a> {
     pub(super) output: &'a Arc<Mutex<pty_io::OutputLog>>,
@@ -11,6 +15,7 @@ pub(super) struct OutputHandles<'a> {
     pub(super) recording: &'a Arc<Mutex<Option<NextCoreRecording>>>,
     pub(super) activity: &'a Arc<Mutex<SessionIoActivity>>,
     pub(super) writer: &'a Arc<Mutex<Box<dyn Write + Send>>>,
+    pub(super) reply_tx: Option<&'a SyncSender<Vec<u8>>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -35,20 +40,30 @@ pub(super) fn apply_chunk(
     {
         let mut screen = handles.screen.lock();
         screen.feed(chunk);
-        let mut terminal_response_bytes = terminal_queries::answer_with_pending(
+        let mut replies = terminal_queries::collect_with_pending(
             chunk,
             &screen,
-            handles.writer,
             pending_terminal_query,
         );
         // Picture commands answer from inside the parser (kitty's `OK` and
         // errors): sent after the chunk that asked, like the queries above.
-        let replies = screen.take_replies();
+        replies.extend_from_slice(&screen.take_replies());
         drop(screen);
+        let mut terminal_response_bytes = 0;
         if !replies.is_empty() {
-            let mut writer = handles.writer.lock();
-            if writer.write_all(&replies).and_then(|_| writer.flush()).is_ok() {
-                terminal_response_bytes += replies.len();
+            if let Some(reply_tx) = handles.reply_tx {
+                // Never block the PTY reader thread writing back into ConPTY's
+                // input pipe; a full pipe would deadlock with ConPTY waiting
+                // for this same thread to drain the output pipe.
+                let len = replies.len();
+                if reply_tx.try_send(replies).is_ok() {
+                    terminal_response_bytes = len;
+                }
+            } else {
+                let mut writer = handles.writer.lock();
+                if writer.write_all(&replies).and_then(|_| writer.flush()).is_ok() {
+                    terminal_response_bytes = replies.len();
+                }
             }
         }
 
@@ -113,6 +128,7 @@ mod tests {
                 recording: &recording,
                 activity: &activity,
                 writer: &writer,
+                reply_tx: None,
             },
             "hello\x1b[6n",
             &mut pending,
@@ -135,4 +151,35 @@ mod tests {
         );
     }
 
+    #[test]
+    fn apply_chunk_with_full_reply_channel_does_not_block_reader() {
+        let output = Arc::new(Mutex::new(pty_io::OutputLog::default()));
+        let screen = Arc::new(Mutex::new(NextCoreScreen::new(80, 24)));
+        let recording = Arc::new(Mutex::new(None));
+        let activity = Arc::new(Mutex::new(SessionIoActivity::new()));
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let writer: Arc<Mutex<Box<dyn Write + Send>>> =
+            Arc::new(Mutex::new(Box::new(SharedWriter {
+                bytes: Arc::clone(&bytes),
+            })));
+        let (tx, _rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(1);
+        tx.try_send(b"full".to_vec()).unwrap();
+        let mut pending = String::new();
+
+        let stats = apply_chunk(
+            OutputHandles {
+                output: &output,
+                screen: &screen,
+                recording: &recording,
+                activity: &activity,
+                writer: &writer,
+                reply_tx: Some(&tx),
+            },
+            "hi\x1b[6n",
+            &mut pending,
+        );
+
+        assert_eq!(stats.terminal_response_bytes, 0);
+        assert_eq!(screen.lock().snapshot_viewport_lines()[0], "hi");
+    }
 }

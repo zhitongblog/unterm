@@ -111,7 +111,7 @@ pub struct NextCoreEngine;
 struct NextCoreSession {
     snapshot: SessionSnapshot,
     root_pid: Option<u32>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     output: Arc<Mutex<pty_io::OutputLog>>,
@@ -3306,7 +3306,12 @@ mod tests {
         writer: &Arc<Mutex<Box<dyn Write + Send>>>,
         pending: &mut String,
     ) {
-        terminal_queries::answer_with_pending(chunk, screen, writer, pending);
+        let response = terminal_queries::collect_with_pending(chunk, screen, pending);
+        if !response.is_empty() {
+            let mut w = writer.lock();
+            w.write_all(&response).ok();
+            w.flush().ok();
+        }
     }
 
     fn test_guard() -> MutexGuard<'static, ()> {

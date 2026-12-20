@@ -14211,8 +14211,9 @@ impl App {
         self.window.tab_id = Some(tab_id);
         if let Some(pane_id) = self.window.tabs.active_pane(tab_id) {
             self.focus_session(pane_id);
+        } else {
+            self.resize_panes();
         }
-        self.resize_panes();
         self.window.drawn_revision = None;
     }
 
@@ -18162,6 +18163,12 @@ impl ApplicationHandler for App {
                 if self.window.state.is_none() {
                     return;
                 }
+                // Receiving direct keyboard input proves the window is visible;
+                // never stay stuck in an occluded state that suppresses redraws.
+                if self.window.occluded {
+                    self.window.occluded = false;
+                    self.window.drawn_revision = None;
+                }
                 // A keystroke is about to produce an echo, and the resting
                 // tick would keep the loop from looking for almost 100ms --
                 // which is exactly the pause-then-type lag people report as
@@ -18636,6 +18643,19 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 use unterm_engine::next_core::mouse_encoding::MouseEventKind;
                 use winit::event::MouseButton;
+
+                // Receiving direct mouse input proves the window is visible;
+                // clear any stuck `occluded` flag on Windows (e.g. after
+                // minimize/restore, screen lock, or DWM cloak) so clicking a
+                // tab or button can never silently suppress its redraw.
+                if self.window.occluded {
+                    self.window.occluded = false;
+                    self.window.quiet_since = None;
+                    self.window.drawn_revision = None;
+                    if let Some(live) = self.window.state.as_ref() {
+                        live.window.request_redraw();
+                    }
+                }
 
                 // A Ctrl+Left press consumed as a secondary click swallows
                 // the rest of that physical gesture: its release would

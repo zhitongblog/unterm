@@ -80,21 +80,32 @@ fn spawn_input_worker(
     tx
 }
 
-enum HousekeepingRpc {
+pub(crate) enum ControlRpc {
+    Focus(usize),
+    Resize {
+        pane_id: usize,
+        cols: usize,
+        rows: usize,
+    },
     Colors(unterm_engine::next_core::color::TerminalColors),
     CellSize(u32, u32),
 }
 
-/// Persistent coalescing worker for the small, non-latency-critical kernel
-/// reports the GUI makes while housekeeping. A new thread per report was
-/// needless churn, and doing them inline blocked the window on Core RPCs.
-fn spawn_housekeeping_worker(
+/// Persistent coalescing worker for non-blocking Core control RPCs (tab focus,
+/// layout resize, theme colors, cell pixel size). Using a dedicated TCP
+/// connection keeps clicking tabs, resizing windows, and housekeeping off the
+/// GUI thread and off `ui_client` so a slow or wedged ConPTY resize can never
+/// freeze the window.
+fn spawn_control_worker(
     client: std::sync::Arc<CoreEngineClient>,
-) -> std::sync::mpsc::Sender<HousekeepingRpc> {
-    let (tx, rx) = std::sync::mpsc::channel::<HousekeepingRpc>();
+) -> std::sync::mpsc::Sender<ControlRpc> {
+    let (tx, rx) = std::sync::mpsc::channel::<ControlRpc>();
     let _ = std::thread::Builder::new()
-        .name("unterm-housekeeping-rpc".into())
+        .name("unterm-control-rpc".into())
         .spawn(move || {
+            let mut focus: Option<usize> = None;
+            let mut resizes: std::collections::HashMap<usize, (usize, usize)> =
+                std::collections::HashMap::new();
             let mut colors: Option<unterm_engine::next_core::color::TerminalColors> = None;
             let mut cell_size: Option<(u32, u32)> = None;
             loop {
@@ -102,13 +113,33 @@ fn spawn_housekeeping_worker(
                     Ok(item) => item,
                     Err(_) => break,
                 };
-                let mut apply = |item: HousekeepingRpc| match item {
-                    HousekeepingRpc::Colors(value) => colors = Some(value),
-                    HousekeepingRpc::CellSize(width, height) => cell_size = Some((width, height)),
+                let mut apply = |item: ControlRpc| match item {
+                    ControlRpc::Focus(pane_id) => focus = Some(pane_id),
+                    ControlRpc::Resize {
+                        pane_id,
+                        cols,
+                        rows,
+                    } => {
+                        resizes.insert(pane_id, (cols, rows));
+                    }
+                    ControlRpc::Colors(value) => colors = Some(value),
+                    ControlRpc::CellSize(width, height) => cell_size = Some((width, height)),
                 };
                 apply(first);
                 while let Ok(next) = rx.try_recv() {
                     apply(next);
+                }
+                if let Some(pane_id) = focus.take() {
+                    if let Err(err) = client.focus_session(pane_id) {
+                        log::debug!("async focus_session failed for pane {pane_id}: {err:#}");
+                    }
+                }
+                for (pane_id, (cols, rows)) in resizes.drain() {
+                    if let Err(err) = client.resize_session_settled(pane_id, cols, rows) {
+                        log::debug!(
+                            "async resize_session failed for pane {pane_id} ({cols}x{rows}): {err:#}"
+                        );
+                    }
                 }
                 if let Some(value) = colors.take() {
                     if let Err(err) = client.set_terminal_colors(value) {
@@ -125,14 +156,6 @@ fn spawn_housekeeping_worker(
     tx
 }
 
-fn housekeeping_tx(
-    client: &std::sync::Arc<CoreEngineClient>,
-) -> &'static std::sync::mpsc::Sender<HousekeepingRpc> {
-    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<HousekeepingRpc>> =
-        std::sync::OnceLock::new();
-    TX.get_or_init(|| spawn_housekeeping_worker(client.clone()))
-}
-
 pub enum AppEngine {
     Local(NextCoreEngine),
     Core {
@@ -140,6 +163,9 @@ pub enum AppEngine {
         /// Dedicated non-blocking input sender so interactive typing on the
         /// GUI thread never stalls waiting for a TCP round-trip or ConPTY write.
         input_tx: std::sync::mpsc::Sender<QueuedInput>,
+        /// Dedicated non-blocking control sender (focus, resize, colors, cell
+        /// size) with its own Core connection so tab switches never block UI.
+        control_tx: std::sync::mpsc::Sender<ControlRpc>,
         /// Serves every styled read from local memory. The benchmark
         /// that mandates this: a full styled screen over IPC costs
         /// ~5ms and this window reads 20+ per frame.
@@ -526,10 +552,18 @@ impl AppEngine {
                     )
                     .map(std::sync::Arc::new)
                     .unwrap_or_else(|_| ui_client.clone());
+                    let control_client = CoreEngineClient::connect(
+                        shared.endpoint.as_str(),
+                        shared.token.clone(),
+                    )
+                    .map(std::sync::Arc::new)
+                    .unwrap_or_else(|_| ui_client.clone());
                     let input_tx = spawn_input_worker(input_client);
+                    let control_tx = spawn_control_worker(control_client);
                     return AppEngine::Core {
                         client: ui_client,
                         input_tx,
+                        control_tx,
                         cache,
                     };
                 }
@@ -674,9 +708,9 @@ impl AppEngine {
     ) -> Result<()> {
         match self {
             Self::Local(engine) => engine.set_terminal_colors(colors),
-            Self::Core { client, .. } => housekeeping_tx(client)
-                .send(HousekeepingRpc::Colors(colors))
-                .map_err(|_| anyhow::anyhow!("housekeeping worker stopped")),
+            Self::Core { control_tx, .. } => control_tx
+                .send(ControlRpc::Colors(colors))
+                .map_err(|_| anyhow::anyhow!("control worker stopped")),
         }
     }
 
@@ -684,9 +718,9 @@ impl AppEngine {
     pub fn report_cell_size_async(&self, width: u32, height: u32) -> Result<()> {
         match self {
             Self::Local(engine) => engine.set_cell_pixel_size(width, height),
-            Self::Core { client, .. } => housekeeping_tx(client)
-                .send(HousekeepingRpc::CellSize(width, height))
-                .map_err(|_| anyhow::anyhow!("housekeeping worker stopped")),
+            Self::Core { control_tx, .. } => control_tx
+                .send(ControlRpc::CellSize(width, height))
+                .map_err(|_| anyhow::anyhow!("control worker stopped")),
         }
     }
 
@@ -750,7 +784,19 @@ impl SessionEngine for AppEngine {
     }
 
     fn focus_session(&self, pane_id: usize) -> Result<()> {
-        route!(self, engine => engine.focus_session(pane_id))
+        match self {
+            Self::Local(engine) => engine.focus_session(pane_id),
+            Self::Core {
+                control_tx, cache, ..
+            } => {
+                // Prioritise this pane in the frame cache immediately and send
+                // the Core RPC off-thread so clicking tabs never blocks the GUI.
+                cache.set_primary_pane(pane_id);
+                control_tx
+                    .send(ControlRpc::Focus(pane_id))
+                    .map_err(|_| anyhow::anyhow!("control worker stopped"))
+            }
+        }
     }
 
     fn shell(&self, pane_id: usize) -> Result<ShellSnapshot> {
@@ -766,7 +812,16 @@ impl SessionEngine for AppEngine {
     /// -- a provisional window size, a backlog of events after a stall --
     /// never reaches the pane. See `NextCoreEngine::resize_session_settled`.
     fn resize_session(&self, pane_id: usize, cols: usize, rows: usize) -> Result<()> {
-        route!(self, engine => engine.resize_session_settled(pane_id, cols, rows))
+        match self {
+            Self::Local(engine) => engine.resize_session_settled(pane_id, cols, rows),
+            Self::Core { control_tx, .. } => control_tx
+                .send(ControlRpc::Resize {
+                    pane_id,
+                    cols,
+                    rows,
+                })
+                .map_err(|_| anyhow::anyhow!("control worker stopped")),
+        }
     }
 
     fn destroy_session(&self, pane_id: usize) -> Result<()> {

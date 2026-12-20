@@ -42,8 +42,11 @@ pub(super) fn resize(
     cols: usize,
     rows: usize,
 ) -> Result<()> {
-    let session = session_registry::session_mut(state, pane_id)?;
-    resize_session(session, cols, rows)
+    let master = {
+        let session = session_registry::session_mut(state, pane_id)?;
+        prepare_resize_session(session, cols, rows)?
+    };
+    apply_pty_resize(&master, cols, rows)
 }
 
 /// Refuse a size no pane should be given.
@@ -61,30 +64,29 @@ pub(super) fn check_grid(pane_id: usize, cols: usize, rows: usize) -> Result<()>
     Ok(())
 }
 
-pub(super) fn resize_session(
+/// Update screen/snapshot geometry under the runtime lock and return the PTY
+/// master handle so the OS `ResizePseudoConsole`/TIOCSWINSZ call runs *outside*
+/// the global runtime write lock.
+pub(super) fn prepare_resize_session(
     session: &mut NextCoreSession,
     cols: usize,
     rows: usize,
-) -> Result<()> {
+) -> Result<Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>> {
     check_grid(session.snapshot.id, cols, rows)?;
-    // Our own model first, the kernel second.
-    //
-    // `master.resize` raises SIGWINCH, and a full-screen program answers it
-    // by repainting immediately: absolute cursor moves, a new scroll region,
-    // rows addressed by numbers that only make sense at the new size. The
-    // reader thread hands all of that to the screen as it arrives, on its own
-    // thread -- so telling the kernel before the screen knows its new shape
-    // leaves a window in which the repaint is parsed against the old one.
-    // The cursor lands wherever the stale geometry puts it, which is what a
-    // TUI's caret sitting at the bottom edge while the program types
-    // somewhere else actually is.
-    //
-    // Reversed, the worst case is a repaint that arrives a moment late
-    // against a screen already the right size -- which is just a repaint.
+    // Our own model first, the kernel second: update `screen` before resizing
+    // the PTY so any immediate repaint is parsed against the new geometry.
     session.screen.lock().resize(cols, rows);
     session.snapshot.cols = cols;
     session.snapshot.rows = rows;
-    session.master.lock().resize(pty_size(cols, rows))?;
+    Ok(Arc::clone(&session.master))
+}
+
+pub(super) fn apply_pty_resize(
+    master: &Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
+    cols: usize,
+    rows: usize,
+) -> Result<()> {
+    master.lock().resize(pty_size(cols, rows))?;
     Ok(())
 }
 
@@ -167,7 +169,7 @@ pub(super) fn spawn(
             shell,
         },
         root_pid,
-        master: Mutex::new(pair.master),
+        master: Arc::new(Mutex::new(pair.master)),
         child: Arc::new(Mutex::new(child)),
         writer,
         output,
@@ -190,6 +192,18 @@ fn spawn_reader_thread(
     dead_reason: Arc<Mutex<Option<String>>>,
     mut reader: Box<dyn Read + Send>,
 ) {
+    let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
+    let reply_writer = Arc::clone(&writer);
+    let _ = thread::Builder::new()
+        .name(format!("next-core-pty-reply-{pane_id}"))
+        .spawn(move || {
+            while let Ok(bytes) = reply_rx.recv() {
+                let mut w = reply_writer.lock();
+                if w.write_all(&bytes).and_then(|_| w.flush()).is_err() {
+                    break;
+                }
+            }
+        });
     thread::Builder::new()
         .name(format!("next-core-pty-reader-{pane_id}"))
         .spawn(move || {
@@ -218,6 +232,7 @@ fn spawn_reader_thread(
                                 recording: &recording,
                                 activity: &activity,
                                 writer: &writer,
+                                reply_tx: Some(&reply_tx),
                             },
                             chunk.as_str(),
                             &mut pending_terminal_query,

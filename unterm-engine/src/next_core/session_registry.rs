@@ -188,7 +188,10 @@ pub(super) fn insert_created(state: &mut NextCoreRuntime, session: NextCoreSessi
     state.registry.push(session);
 }
 
-pub(super) fn destroy(state: &mut NextCoreRuntime, pane_id: usize) -> Result<()> {
+/// Remove a session from the registry under the runtime write lock and return it
+/// so child termination and `ClosePseudoConsole` (MasterPty drop) happen outside
+/// the global runtime lock.
+pub(super) fn destroy(state: &mut NextCoreRuntime, pane_id: usize) -> Result<NextCoreSession> {
     let Some(mut session) = state.registry.remove(pane_id) else {
         bail!("next-core session {pane_id} not found");
     };
@@ -208,7 +211,7 @@ pub(super) fn destroy(state: &mut NextCoreRuntime, pane_id: usize) -> Result<()>
         }
     }
 
-    Ok(())
+    Ok(session)
 }
 
 pub(super) fn record_dead_reason(state: &mut NextCoreRuntime, reason: String) {

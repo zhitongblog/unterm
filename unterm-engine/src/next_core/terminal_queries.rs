@@ -1,7 +1,4 @@
 use super::{MouseTrackingMode, NextCoreScreen};
-use parking_lot::Mutex;
-use std::io::Write;
-use std::sync::Arc;
 
 const HEADLESS_CELL_WIDTH_PX: usize = 8;
 const HEADLESS_CELL_HEIGHT_PX: usize = 16;
@@ -14,12 +11,12 @@ pub(super) fn cell_pixels() -> (u32, u32) {
         .unwrap_or((HEADLESS_CELL_WIDTH_PX as u32, HEADLESS_CELL_HEIGHT_PX as u32))
 }
 
-pub(super) fn answer_with_pending(
+/// Collect terminal-query responses without performing PTY I/O under `screen.lock()`.
+pub(super) fn collect_with_pending(
     chunk: &str,
     screen: &NextCoreScreen,
-    writer: &Arc<Mutex<Box<dyn Write + Send>>>,
     pending: &mut String,
-) -> usize {
+) -> Vec<u8> {
     let mut response = Vec::new();
     let input = if pending.is_empty() {
         chunk.to_string()
@@ -97,14 +94,7 @@ pub(super) fn answer_with_pending(
             idx += 1;
         }
     }
-    if !response.is_empty() {
-        let response_bytes = response.len();
-        let mut writer = writer.lock();
-        writer.write_all(&response).ok();
-        writer.flush().ok();
-        return response_bytes;
-    }
-    0
+    response
 }
 
 fn set_pending(pending: &mut String, value: &str) {

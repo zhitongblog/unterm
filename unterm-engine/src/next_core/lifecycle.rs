@@ -46,7 +46,6 @@ pub(super) fn mark_destroyed(session: &mut NextCoreSession) -> (bool, String) {
     session.snapshot.dead_reason = Some(reason.clone());
     *session.dead_reason.lock() = Some(reason.clone());
     session.dead.store(true, Ordering::Release);
-    session.child.lock().kill().ok();
     (previous_dead, reason)
 }
 
@@ -128,7 +127,7 @@ mod tests {
                 },
             },
             root_pid: child.process_id(),
-            master: parking_lot::Mutex::new(pair.master),
+            master: Arc::new(parking_lot::Mutex::new(pair.master)),
             child: Arc::new(parking_lot::Mutex::new(child)),
             writer,
             output: Arc::new(parking_lot::Mutex::new(super::super::pty_io::OutputLog::default())),
