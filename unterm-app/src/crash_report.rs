@@ -65,21 +65,40 @@ pub fn issue_url(message: &str) -> String {
 
 fn open(url: &str) {
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).status();
+    let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).status();
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     #[cfg(windows)]
-    unsafe {
-        use std::os::windows::ffi::OsStrExt;
-        let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain([0]).collect() };
-        winapi::um::shellapi::ShellExecuteW(
-            std::ptr::null_mut(),
-            wide("open").as_ptr(),
-            wide(url).as_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            winapi::um::winuser::SW_SHOWNORMAL,
-        );
+    {
+        let owned = url.to_string();
+        let _ = std::thread::Builder::new()
+            .name("unterm-crash-open".into())
+            .spawn(move || unsafe {
+                use std::os::windows::ffi::OsStrExt;
+                use winapi::um::combaseapi::{CoInitializeEx, CoUninitialize};
+                use winapi::um::objbase::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+                use winapi::um::shellapi::{
+                    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+                };
+                let hr = CoInitializeEx(
+                    std::ptr::null_mut(),
+                    COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
+                );
+                let wide =
+                    |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain([0]).collect() };
+                let verb = wide("open");
+                let target = wide(&owned);
+                let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+                info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+                info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+                info.lpVerb = verb.as_ptr();
+                info.lpFile = target.as_ptr();
+                info.nShow = winapi::um::winuser::SW_SHOWNORMAL;
+                ShellExecuteExW(&mut info);
+                if hr >= 0 {
+                    CoUninitialize();
+                }
+            });
     }
 }
 

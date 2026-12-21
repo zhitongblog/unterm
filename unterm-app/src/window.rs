@@ -11008,12 +11008,8 @@ impl App {
             let _ = std::fs::write(&path, default_conf);
         }
         let target = path.display().to_string();
-        if let Err(err) = crate::links::open_file_location(&target, None) {
-            log::warn!("could not open {target}: {err}");
-            self.show_notice(format!("unterm.conf: {target}"));
-        } else {
-            self.show_notice(format!("unterm.conf \u{00b7} {target}"));
-        }
+        crate::links::open_file_location_async(target.clone(), None);
+        self.show_notice(format!("unterm.conf \u{00b7} {target}"));
     }
 
     fn read_proxy_json() -> serde_json::Value {
@@ -11499,7 +11495,7 @@ impl App {
             }));
         }
         let target = path.display().to_string();
-        let _ = crate::links::open_file_location(&target, None);
+        crate::links::open_file_location_async(target.clone(), None);
         self.show_notice(format!("proxy.json \u{00b7} {target}"));
     }
 
@@ -13552,12 +13548,13 @@ impl App {
     }
 
     fn open_terminal_link(&mut self, link: &crate::links::Link) {
-        let cwd_str = self
-            .current_directory()
-            .map(|p| p.to_string_lossy().to_string());
-        if let Err(err) = crate::links::open_link_in_cwd(link, cwd_str.as_deref()) {
-            log::warn!("could not open {}: {err}", link.uri);
-        }
+        let cwd_str = if link.uri.starts_with("unterm-file://") {
+            self.current_directory()
+                .map(|p| p.to_string_lossy().to_string())
+        } else {
+            None
+        };
+        crate::links::open_link_in_cwd_async(link.clone(), cwd_str);
     }
 
     /// The picker's rows: every theme the product ships.
@@ -14780,7 +14777,7 @@ impl App {
                     Some(l) => format!("{path}:{l}"),
                     None => path,
                 };
-                let _ = crate::links::open_file_location(&loc, None);
+                crate::links::open_file_location_async(loc, None);
             }
             crate::palette::Command::OpenAgentTelemetry => self.open_agent_telemetry(),
             crate::palette::Command::SendCompactToAgent { pane_id } => {
@@ -16239,7 +16236,23 @@ impl App {
         });
         let button_cells = 21usize;
         let columns = (width / metrics.width.max(1.0)).floor().max(0.0) as usize;
-        let label = crate::sidebar::fit(&label, columns.saturating_sub(button_cells + 2));
+        let max_label_cols = columns.saturating_sub(button_cells + 2);
+        let label = if crate::terminal::text_columns(&label) <= max_label_cols {
+            label
+        } else {
+            let mut kept = Vec::new();
+            let mut used = 1usize;
+            for ch in label.chars().rev() {
+                let w = crate::terminal::column_width(ch);
+                if used + w > max_label_cols {
+                    break;
+                }
+                kept.push(ch);
+                used += w;
+            }
+            kept.reverse();
+            format!("\u{2026}{}", kept.into_iter().collect::<String>())
+        };
         crate::terminal::append_text(
             &label,
             &mut self.window.font,
@@ -16409,44 +16422,53 @@ impl App {
         let Some(live) = self.window.state.as_ref() else {
             return;
         };
-        let Some((origin, metrics)) = self.preedit_origin() else {
+        let Some((origin, metrics, max_cols)) = self.preedit_layout() else {
             return;
         };
+        let visible_cols = self.window.preedit.columns().min(max_cols).max(1);
         live.window.set_ime_cursor_area(
             winit::dpi::PhysicalPosition::new(origin.0 as f64, origin.1 as f64),
             winit::dpi::PhysicalSize::new(
-                (self.window.preedit.columns().max(1) as f32 * metrics.width) as u32,
+                (visible_cols as f32 * metrics.width) as u32,
                 metrics.height as u32,
             ),
         );
     }
 
-    /// Where composed text is drawn, and the cell size it is drawn on.
-    fn preedit_origin(&self) -> Option<((f32, f32), unterm_render::quads::CellMetrics)> {
+    /// Where composed text is drawn, the cell size it is drawn on, and the
+    /// maximum column span available inside the active pane/modal.
+    fn preedit_layout(&self) -> Option<((f32, f32), unterm_render::quads::CellMetrics, usize)> {
         let metrics = self.window.font.metrics();
         if let Some(palette) = self.window.palette.as_ref() {
             if palette.view == crate::palette::View::Search {
                 let card = self.palette_card()?;
                 let query_columns = crate::terminal::text_columns(&palette.query);
+                let max_cols = ((card.width / metrics.width.max(1.0)).floor() as usize)
+                    .saturating_sub(4)
+                    .max(1);
                 return Some((
                     (
                         card.left + metrics.width * (3 + query_columns) as f32,
                         card.top + metrics.height * usize::from(palette.title.is_some()) as f32,
                     ),
                     metrics,
+                    max_cols,
                 ));
             }
         }
         if let Some(search) = self.window.search.as_ref() {
-            let height = self.window.state.as_ref()?.height as f32;
+            let state = self.window.state.as_ref()?;
+            let height = state.height as f32;
             let top = (height - self.status_bar_height() - metrics.height).max(self.terminal_top());
             let columns = crate::terminal::text_columns(&search.pattern);
+            let max_cols = ((self.terminal_width() / metrics.width.max(1.0)).floor() as usize).max(1);
             return Some((
                 (
                     self.terminal_left() + metrics.width * (9 + columns) as f32,
                     top,
                 ),
                 metrics,
+                max_cols,
             ));
         }
         if let Some(composer) = self.window.composer.as_ref() {
@@ -16458,9 +16480,13 @@ impl App {
             let shown = composer.queued().len().min(MAX_COMPOSER_ROWS);
             let row_top = metrics.height * (2 + shown + 1) as f32;
             let columns = crate::terminal::text_columns(&composer.typing);
+            let max_cols = ((width / metrics.width.max(1.0)).floor() as usize)
+                .saturating_sub(4)
+                .max(1);
             return Some((
                 (left + metrics.width * (3 + columns) as f32, row_top),
                 metrics,
+                max_cols,
             ));
         }
         let live = self.window.state.as_ref()?;
@@ -16473,16 +16499,19 @@ impl App {
             Some(placement) => (placement.origin, placement.cols),
             None => ((self.terminal_left(), self.terminal_top()), snapshot.cols),
         };
+        let pane_cols = pane_cols.max(1);
         let cursor = (snapshot.cursor.x, snapshot.cursor.y.max(0) as usize);
+        let visible_cols = self.window.preedit.columns().min(pane_cols);
         Some((
             crate::ime::origin(
                 cursor,
                 pane_origin,
                 (metrics.width, metrics.height),
                 pane_cols,
-                self.window.preedit.columns(),
+                visible_cols,
             ),
             metrics,
+            pane_cols,
         ))
     }
 
@@ -16549,17 +16578,18 @@ impl App {
         if self.window.preedit.is_empty() {
             return;
         }
-        let Some((origin, metrics)) = self.preedit_origin() else {
+        let Some((origin, metrics, max_cols)) = self.preedit_layout() else {
             return;
         };
+        let (visible_text, visible_cols, visible_caret) = self.window.preedit.visible_slice(max_cols);
+        let text = visible_text.to_string();
         quads.backgrounds.push(unterm_render::quads::Quad {
             left: origin.0,
             top: origin.1,
-            width: self.window.preedit.columns() as f32 * metrics.width,
+            width: visible_cols as f32 * metrics.width,
             height: metrics.height,
             color: self.window.colors.foreground,
         });
-        let text = self.window.preedit.text.clone();
         let background = self.window.colors.background;
         crate::terminal::append_text(
             &text,
@@ -16571,7 +16601,7 @@ impl App {
         );
         // A caret inside the composition, so a user editing what they have
         // typed so far can see where they are.
-        let caret = self.window.preedit.caret_column() as f32 * metrics.width;
+        let caret = visible_caret as f32 * metrics.width;
         quads.backgrounds.push(unterm_render::quads::Quad {
             left: origin.0 + caret,
             top: origin.1,
@@ -16579,6 +16609,32 @@ impl App {
             height: metrics.height,
             color: background,
         });
+    }
+
+    /// Deliver committed IME text either to the active modal or to the focused
+    /// PTY pane, shared by `WindowEvent::Ime(Ime::Commit)` and the Windows
+    /// subclass fallback that recovers commits `winit` drops.
+    fn commit_ime_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.window.preedit = crate::ime::Preedit::default();
+        if self.commit_ime_to_modal(text) {
+            self.window.drawn_revision = None;
+            if let Some(live) = self.window.state.as_ref() {
+                live.window.request_redraw();
+            }
+        } else if self.window.state.is_some() {
+            self.window.quiet_since = None;
+            crate::statsbar::note_user_input();
+            let pane = self.focused_session();
+            let _ = self.engine.scroll_viewport_to(pane, isize::MAX);
+            if self.engine.write_input(pane, text).is_ok() {
+                crate::ghost::observe_text(pane as u64, text);
+            }
+            self.window.pending_input_redraw_at =
+                Some(std::time::Instant::now() + std::time::Duration::from_millis(4));
+        }
     }
 
     /// The lines between split panes.
@@ -17956,6 +18012,11 @@ impl ApplicationHandler for App {
                     self.window.ctrl_held = false;
                     self.window.alt_held = false;
                     self.window.super_held = false;
+                    self.window.preedit = crate::ime::Preedit::default();
+                    #[cfg(target_os = "macos")]
+                    {
+                        self.window.ime_source_switched_at = None;
+                    }
                 } else {
                     // Restoring from minimize may deliver Focused(true) before
                     // Occluded(false) or after a skipped Resized; ensure the
@@ -18130,25 +18191,7 @@ impl ApplicationHandler for App {
                         self.window.drawn_revision = None;
                     }
                     Ime::Commit(text) => {
-                        self.window.preedit = crate::ime::Preedit::default();
-                        // A palette/search owns committed IME text while it is
-                        // open.  Only an unclaimed commit belongs to the PTY.
-                        if self.commit_ime_to_modal(&text) {
-                            self.window.drawn_revision = None;
-                            if let Some(live) = self.window.state.as_ref() {
-                                live.window.request_redraw();
-                            }
-                        } else if self.window.state.is_some() {
-                            self.window.quiet_since = None;
-                            crate::statsbar::note_user_input();
-                            let pane = self.focused_session();
-                            let _ = self.engine.scroll_viewport_to(pane, isize::MAX);
-                            if self.engine.write_input(pane, &text).is_ok() {
-                                crate::ghost::observe_text(pane as u64, &text);
-                            }
-                            self.window.pending_input_redraw_at =
-                                Some(std::time::Instant::now() + std::time::Duration::from_millis(4));
-                        }
+                        self.commit_ime_text(&text);
                     }
                     Ime::Enabled => self.place_ime_candidates(),
                     Ime::Disabled => {
@@ -18205,6 +18248,29 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                // On Windows, every key owned by a live IME arrives above as
+                // `NamedKey::Process` (`VK_PROCESSKEY`). If a normal,
+                // non-modifier key reaches this point while `preedit` is still
+                // non-empty (e.g. IME hit its composition cap, auto-committed,
+                // or switched to English via Shift without emitting an empty
+                // `Ime::Preedit`), clear the stale overlay without toggling
+                // `set_ime_allowed` so typing is never permanently locked out.
+                #[cfg(target_os = "windows")]
+                if !self.window.preedit.is_empty()
+                    && !matches!(
+                        &event.logical_key,
+                        winit::keyboard::Key::Named(
+                            winit::keyboard::NamedKey::Shift
+                                | winit::keyboard::NamedKey::Control
+                                | winit::keyboard::NamedKey::Alt
+                                | winit::keyboard::NamedKey::Super
+                                | winit::keyboard::NamedKey::CapsLock
+                        )
+                    )
+                {
+                    self.window.preedit = crate::ime::Preedit::default();
+                    self.window.drawn_revision = None;
+                }
                 // On macOS, only sweep an orphan preedit after an actual
                 // keyboard input-source switch (`ime_watch`) with no subsequent
                 // IME activity. Never use a bare 2-second timeout: browsing or
@@ -18224,16 +18290,30 @@ impl ApplicationHandler for App {
                     return;
                 }
 
-                if let winit::keyboard::Key::Unidentified(winit::keyboard::NativeKey::Windows(vkey)) =
-                    event.logical_key
-                {
-                    if let Some(recovered) =
-                        recover_unidentified_windows_key(vkey, self.window.shift_held)
-                    {
-                        if !self.window.ctrl_held && !self.window.alt_held {
-                            event.text = Some(recovered.clone());
+                if let winit::keyboard::Key::Unidentified(ref native_key) = event.logical_key {
+                    // In `winit-0.30`, whenever a `VK_PACKET` (`SendInput`
+                    // Unicode) burst or coalesced `WM_CHAR` sequence (used by
+                    // WeType / third-party Windows IMEs to commit a multi-char
+                    // Chinese string) contains >1 grapheme, `winit` places the
+                    // full string in `event.text` while setting `logical_key`
+                    // to `Key::Unidentified(...)`. Promote `event.text` so the
+                    // whole string reaches the PTY instead of being dropped.
+                    if let Some(promoted) = recover_text_from_unidentified_key(
+                        event.text.as_deref(),
+                        self.window.ctrl_held,
+                        self.window.alt_held,
+                        self.window.super_held,
+                    ) {
+                        event.logical_key = winit::keyboard::Key::Character(promoted);
+                    } else if let winit::keyboard::NativeKey::Windows(vkey) = *native_key {
+                        if let Some(recovered) =
+                            recover_unidentified_windows_key(vkey, self.window.shift_held)
+                        {
+                            if !self.window.ctrl_held && !self.window.alt_held {
+                                event.text = Some(recovered.clone());
+                            }
+                            event.logical_key = winit::keyboard::Key::Character(recovered);
                         }
-                        event.logical_key = winit::keyboard::Key::Character(recovered);
                     }
                 }
 
@@ -19493,6 +19573,17 @@ impl ApplicationHandler for App {
             }
         }
         self.collect_clipboard_results();
+        {
+            let recovered = self
+                .window
+                .state
+                .as_ref()
+                .map(|live| crate::win_chrome::take_recovered_ime_commits(&live.window))
+                .unwrap_or_default();
+            for text in recovered {
+                self.commit_ime_text(&text);
+            }
+        }
         if crate::mcp_host::take_repaint() {
             self.window.drawn_revision = None;
             self.window.quiet_since = None;
@@ -21817,19 +21908,39 @@ mod idle_cost_tests {
     }
 }
 
-/// Recover a character key when `winit` reports `Key::Unidentified(NativeKey::Windows(vkey))`.
+/// Promote `event.text` when `winit` reports `Key::Unidentified(...)` for a
+/// multi-character Unicode/IME burst (e.g. Windows `VK_PACKET` / WeType commits
+/// where `winit` puts the full string in `event.text` because grapheme count > 1).
+pub(crate) fn recover_text_from_unidentified_key(
+    text: Option<&str>,
+    ctrl_held: bool,
+    alt_held: bool,
+    super_held: bool,
+) -> Option<winit::keyboard::SmolStr> {
+    if ctrl_held || alt_held || super_held {
+        return None;
+    }
+    let text = text?;
+    if text.is_empty() || text.chars().all(char::is_control) {
+        return None;
+    }
+    Some(winit::keyboard::SmolStr::new(text))
+}
+
+/// Recover character(s) when `winit` reports `Key::Unidentified(NativeKey::Windows(vkey))`.
 ///
 /// In `winit-0.30.13`, `TranslateMessage(&msg)` posts `WM_CHAR` to the back of the
 /// thread message queue, and `DispatchMessageW(&msg)` immediately runs `WM_KEYDOWN`
 /// handling which peeks `WM_KEYFIRST..=WM_KEYLAST`. If a `WM_KEYUP` or another
 /// `WM_KEYDOWN` was already queued ahead of the newly posted `WM_CHAR` (common during
-/// fast typing or after a frame draw), `winit` fails to associate the `WM_CHAR` with
-/// the `WM_KEYDOWN`, emits `Key::Unidentified(NativeKey::Windows(vkey))`, and later
-/// discards the orphaned `WM_CHAR`.
+/// fast typing, `SendInput(KEYEVENTF_UNICODE)` / WeType bursts, or after a frame draw),
+/// `winit` fails to associate the `WM_CHAR` with the `WM_KEYDOWN`, emits
+/// `Key::Unidentified(NativeKey::Windows(vkey))`, and later discards the orphaned
+/// `WM_CHAR`(s).
 ///
-/// By peeking specifically `WM_CHAR..=WM_CHAR` with `PM_REMOVE` when `Unidentified`
-/// arrives, we skip any intervening `WM_KEYUP`/`WM_KEYDOWN` and recover the exact
-/// `WM_CHAR` that `TranslateMessage` just posted for this keystroke.
+/// By peeking `WM_CHAR..=WM_CHAR` with `PM_REMOVE` when `Unidentified` arrives, we
+/// skip any intervening `WM_KEYUP`/`WM_KEYDOWN` and recover every consecutive queued
+/// non-control `WM_CHAR` (including UTF-16 surrogate pairs) for that burst.
 pub(crate) fn recover_unidentified_windows_key(
     vkey: u16,
     shift_held: bool,
@@ -21837,9 +21948,10 @@ pub(crate) fn recover_unidentified_windows_key(
     #[cfg(windows)]
     {
         use winapi::um::winuser::{MSG, PM_REMOVE, PeekMessageW, WM_CHAR};
+        let mut collected = String::new();
         unsafe {
             let mut msg: MSG = std::mem::zeroed();
-            if PeekMessageW(&mut msg, std::ptr::null_mut(), WM_CHAR, WM_CHAR, PM_REMOVE) != 0 {
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), WM_CHAR, WM_CHAR, PM_REMOVE) != 0 {
                 let unit = msg.wParam as u16;
                 let ch: Option<char> = if (0xD800..=0xDBFF).contains(&unit) {
                     let mut low_msg: MSG = std::mem::zeroed();
@@ -21863,11 +21975,13 @@ pub(crate) fn recover_unidentified_windows_key(
                 };
                 if let Some(c) = ch {
                     if !c.is_control() {
-                        let mut buf = [0u8; 4];
-                        return Some(winit::keyboard::SmolStr::from(c.encode_utf8(&mut buf)));
+                        collected.push(c);
                     }
                 }
             }
+        }
+        if !collected.is_empty() {
+            return Some(winit::keyboard::SmolStr::new(collected));
         }
     }
     fallback_ascii_for_windows_vkey(vkey, shift_held)
@@ -21916,5 +22030,31 @@ mod ime_tests {
         );
         assert_eq!(fallback_ascii_for_windows_vkey(0x35, true), None);
         assert_eq!(fallback_ascii_for_windows_vkey(0x70, false), None); // F1
+    }
+
+    #[test]
+    fn unidentified_key_promotes_multi_char_chinese_text_burst() {
+        let sentence = "我今天想测试一下在终端里面输入一长串中文字符看看会不会卡住";
+        assert_eq!(
+            recover_text_from_unidentified_key(Some(sentence), false, false, false).as_deref(),
+            Some(sentence)
+        );
+        assert_eq!(
+            recover_text_from_unidentified_key(Some("你"), false, false, false).as_deref(),
+            Some("你")
+        );
+        // Never hijack Ctrl/Alt/Super chords or pure control bytes.
+        assert_eq!(
+            recover_text_from_unidentified_key(Some("c"), true, false, false),
+            None
+        );
+        assert_eq!(
+            recover_text_from_unidentified_key(Some("\x03"), false, false, false),
+            None
+        );
+        assert_eq!(
+            recover_text_from_unidentified_key(Some(""), false, false, false),
+            None
+        );
     }
 }

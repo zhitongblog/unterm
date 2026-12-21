@@ -49,15 +49,71 @@ mod imp {
     const DWMWCP_ROUND: u32 = 2;
     const DWMSBT_TABBEDWINDOW: u32 = 4;
     const SUBCLASS_ID: usize = 0x756e_7465; // "unte"
+    const GCS_RESULTSTR: DWORD = 0x0800;
 
-    /// Per-window caption state, written by the window procedure and read by
-    /// the event loop.
+    #[link(name = "imm32")]
+    extern "system" {
+        fn ImmGetContext(hwnd: HWND) -> *mut std::ffi::c_void;
+        fn ImmReleaseContext(hwnd: HWND, himc: *mut std::ffi::c_void) -> BOOL;
+        fn ImmGetCompositionStringW(
+            himc: *mut std::ffi::c_void,
+            index: DWORD,
+            buf: *mut std::ffi::c_void,
+            len: DWORD,
+        ) -> i32;
+    }
+
+    /// Read the committed UTF-16 composition result directly from IMM32 using
+    /// a properly aligned `Vec<u16>`.
+    unsafe fn read_imm_result_string(hwnd: HWND) -> Option<String> {
+        let himc = ImmGetContext(hwnd);
+        if himc.is_null() {
+            return None;
+        }
+        let result = (|| {
+            let byte_len = ImmGetCompositionStringW(himc, GCS_RESULTSTR, std::ptr::null_mut(), 0);
+            if byte_len <= 0 {
+                return None;
+            }
+            let u16_len = (byte_len as usize) / 2;
+            let mut buf = vec![0u16; u16_len];
+            let got = ImmGetCompositionStringW(
+                himc,
+                GCS_RESULTSTR,
+                buf.as_mut_ptr() as *mut std::ffi::c_void,
+                (u16_len * 2) as DWORD,
+            );
+            if got <= 0 {
+                return None;
+            }
+            buf.truncate((got as usize) / 2);
+            String::from_utf16(&buf).ok().filter(|s| !s.is_empty())
+        })();
+        ImmReleaseContext(hwnd, himc);
+        result
+    }
+
+    /// Per-window caption + IME fallback state, written by the window procedure
+    /// and read by the event loop.
     #[derive(Default)]
     struct Caption {
         maximise: Option<ButtonRect>,
         hovered: bool,
         pressed: bool,
         clicked: bool,
+        /// Tracks whether an IME composition is open (`WM_IME_STARTCOMPOSITION`
+        /// .. `WM_IME_ENDCOMPOSITION`) so we can recover `WM_IME_COMPOSITION`
+        /// commits that third-party IMEs (e.g. WeType / Sogou) send outside an
+        /// active composition, which `winit` unconditionally drops.
+        ime_composing: bool,
+        /// Last result string already present when `WM_IME_ENDCOMPOSITION` ran,
+        /// so Korean Hangul IME's trailing `WM_IME_COMPOSITION` is never doubled.
+        last_end_commit: Option<(String, std::time::Instant)>,
+        /// High surrogate waiting for its low surrogate in `WM_IME_CHAR`.
+        pending_ime_high_surrogate: Option<u16>,
+        /// IME commits recovered from `WM_IME_CHAR` or orphan
+        /// `WM_IME_COMPOSITION(GCS_RESULTSTR)` messages dropped by `winit`.
+        recovered_ime_commits: Vec<String>,
     }
 
     fn captions() -> &'static Mutex<HashMap<isize, Caption>> {
@@ -263,6 +319,18 @@ mod imp {
                     .map(|caption| std::mem::take(&mut caption.clicked))
             })
             .unwrap_or(false)
+    }
+
+    pub fn take_recovered_ime_commits(window: &Window) -> Vec<String> {
+        hwnd(window)
+            .and_then(|hwnd| {
+                captions()
+                    .lock()
+                    .unwrap()
+                    .get_mut(&(hwnd as isize))
+                    .map(|caption| std::mem::take(&mut caption.recovered_ime_commits))
+            })
+            .unwrap_or_default()
     }
 
     pub fn work_area(window: &Window) -> Option<(i32, i32, u32, u32)> {
@@ -489,6 +557,88 @@ mod imp {
                 repaint(hwnd);
                 0
             }
+            winuser::WM_IME_STARTCOMPOSITION => {
+                if let Some(caption) = captions().lock().unwrap().get_mut(&key) {
+                    caption.ime_composing = true;
+                    caption.pending_ime_high_surrogate = None;
+                }
+                winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam)
+            }
+            winuser::WM_IME_ENDCOMPOSITION => {
+                let end_result = read_imm_result_string(hwnd);
+                if let Some(caption) = captions().lock().unwrap().get_mut(&key) {
+                    caption.ime_composing = false;
+                    caption.pending_ime_high_surrogate = None;
+                    caption.last_end_commit =
+                        end_result.map(|text| (text, std::time::Instant::now()));
+                }
+                winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam)
+            }
+            winuser::WM_IME_COMPOSITION => {
+                // `winit-0.30` drops `WM_IME_COMPOSITION` whenever its internal
+                // `ime_state == ImeState::Disabled` (i.e. when a third-party IME
+                // like WeType / Sogou commits a phrase, cloud candidate, or
+                // long-sentence chunk without a prior `WM_IME_STARTCOMPOSITION`).
+                // Recover that exact commit here without interfering with live
+                // compositions that `winit` already handles.
+                let needs_recovery = (lparam as u32 & GCS_RESULTSTR) != 0
+                    && captions()
+                        .lock()
+                        .unwrap()
+                        .get(&key)
+                        .is_some_and(|caption| !caption.ime_composing);
+                if needs_recovery {
+                    if let Some(text) = read_imm_result_string(hwnd) {
+                        let mut guard = captions().lock().unwrap();
+                        if let Some(caption) = guard.get_mut(&key) {
+                            let duplicate_of_end = caption.last_end_commit.as_ref().is_some_and(
+                                |(prev, at)| {
+                                    prev == &text
+                                        && at.elapsed() < std::time::Duration::from_millis(120)
+                                },
+                            );
+                            if !duplicate_of_end {
+                                caption.recovered_ime_commits.push(text);
+                                drop(guard);
+                                repaint(hwnd);
+                            }
+                        }
+                    }
+                }
+                winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam)
+            }
+            winuser::WM_IME_CHAR => {
+                // `winit-0.30` does not handle `WM_IME_CHAR`: letting it reach
+                // `DefWindowProcW` turns it into an orphan `WM_CHAR` with no
+                // preceding `WM_KEYDOWN`, which `winit` explicitly discards.
+                let unit = (wparam & 0xFFFF) as u16;
+                let mut guard = captions().lock().unwrap();
+                if let Some(caption) = guard.get_mut(&key) {
+                    let decoded = if (0xD800..=0xDBFF).contains(&unit) {
+                        caption.pending_ime_high_surrogate = Some(unit);
+                        None
+                    } else if (0xDC00..=0xDFFF).contains(&unit) {
+                        caption.pending_ime_high_surrogate.take().and_then(|hi| {
+                            std::char::decode_utf16([hi, unit]).next().and_then(|r| r.ok())
+                        })
+                    } else {
+                        caption.pending_ime_high_surrogate = None;
+                        char::from_u32(unit as u32)
+                    };
+                    if let Some(ch) = decoded.filter(|c| !c.is_control()) {
+                        let mut buf = [0u8; 4];
+                        let s = ch.encode_utf8(&mut buf);
+                        if let Some(last) = caption.recovered_ime_commits.last_mut() {
+                            last.push_str(s);
+                        } else {
+                            caption.recovered_ime_commits.push(s.to_string());
+                        }
+                        drop(guard);
+                        repaint(hwnd);
+                    }
+                }
+                0
+            }
             _ => winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam),
         }
     }
@@ -531,6 +681,9 @@ mod imp {
     }
     pub fn take_maximise_click(_: &Window) -> bool {
         false
+    }
+    pub fn take_recovered_ime_commits(_: &Window) -> Vec<String> {
+        Vec::new()
     }
     pub fn work_area(_: &Window) -> Option<(i32, i32, u32, u32)> {
         None
@@ -610,6 +763,12 @@ pub fn maximise_pressed(window: &Window) -> bool {
 /// A click on the maximise button finished since last asked.
 pub fn take_maximise_click(window: &Window) -> bool {
     imp::take_maximise_click(window)
+}
+
+/// Drain any Windows IME commits recovered from `WM_IME_CHAR` or orphan
+/// `WM_IME_COMPOSITION(GCS_RESULTSTR)` messages that `winit` discards.
+pub fn take_recovered_ime_commits(window: &Window) -> Vec<String> {
+    imp::take_recovered_ime_commits(window)
 }
 
 /// The work area (excluding taskbar) of the monitor currently containing `window`.

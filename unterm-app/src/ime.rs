@@ -52,6 +52,59 @@ impl Preedit {
         }
         crate::terminal::text_columns(&self.text[..caret])
     }
+
+    /// Return a character-boundary window of the composed text that fits within
+    /// `max_cols`, keeping the caret visible when a long IME composition (e.g.
+    /// 20+ Chinese characters in a narrow or split pane) exceeds the pane width.
+    ///
+    /// Returns `(slice, slice_columns, caret_column_in_slice)`.
+    pub fn visible_slice(&self, max_cols: usize) -> (&str, usize, usize) {
+        let total = self.columns();
+        let caret_col = self.caret_column();
+        if max_cols == 0 || total <= max_cols {
+            return (&self.text, total, caret_col);
+        }
+
+        // Choose a start byte so the caret (and as much leading context as
+        // fits) stays within `max_cols`.
+        let caret_byte = match self.caret {
+            Some(c) => {
+                let mut c = c.min(self.text.len());
+                while !self.text.is_char_boundary(c) {
+                    c -= 1;
+                }
+                c
+            }
+            None => self.text.len(),
+        };
+
+        // Walk backward from `caret_byte` to include as many characters before
+        // the caret as fit inside `max_cols`.
+        let mut start = caret_byte;
+        let mut used_before = 0usize;
+        for (idx, ch) in self.text[..caret_byte].char_indices().rev() {
+            let w = crate::terminal::column_width(ch);
+            if used_before + w > max_cols {
+                break;
+            }
+            used_before += w;
+            start = idx;
+        }
+
+        // Fill remaining columns after `caret_byte`.
+        let mut end = caret_byte;
+        let mut used_total = used_before;
+        for (rel_idx, ch) in self.text[caret_byte..].char_indices() {
+            let w = crate::terminal::column_width(ch);
+            if used_total + w > max_cols {
+                break;
+            }
+            used_total += w;
+            end = caret_byte + rel_idx + ch.len_utf8();
+        }
+
+        (&self.text[start..end], used_total, used_before)
+    }
 }
 
 /// Where the composed text is drawn, in pixels.
@@ -146,5 +199,21 @@ mod tests {
     fn a_composition_wider_than_the_pane_starts_at_its_edge() {
         let (x, _) = origin((5, 0), (0.0, 0.0), (10.0, 20.0), 4, 20);
         assert_eq!(x, 0.0, "no position fits, so show the start of it");
+    }
+
+    #[test]
+    fn visible_slice_tracks_tail_when_long_chinese_preedit_exceeds_pane() {
+        let p = preedit("一二三四五六七八九十", None);
+        // 10 Chinese chars = 20 columns; in an 8-column pane, keep the last 4 chars.
+        let (slice, cols, caret) = p.visible_slice(8);
+        assert_eq!(slice, "七八九十");
+        assert_eq!(cols, 8);
+        assert_eq!(caret, 8);
+
+        // When it fits, return the full string unchanged.
+        let (full, full_cols, full_caret) = p.visible_slice(24);
+        assert_eq!(full, "一二三四五六七八九十");
+        assert_eq!(full_cols, 20);
+        assert_eq!(full_caret, 20);
     }
 }

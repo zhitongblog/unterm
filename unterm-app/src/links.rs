@@ -318,6 +318,37 @@ pub fn open_link_in_cwd(link: &Link, cwd: Option<&str>) -> std::io::Result<()> {
     }
 }
 
+/// Open a terminal link on a detached worker thread so desktop/shell openers
+/// (`ShellExecuteExW`, `explorer.exe`, `open`, `xdg-open`) can never block or
+/// re-enter the `winit` GUI event loop.
+pub fn open_link_in_cwd_async(link: Link, cwd: Option<String>) {
+    let uri = link.uri.clone();
+    let spawned = std::thread::Builder::new()
+        .name("unterm-open-link".into())
+        .spawn(move || {
+            if let Err(err) = open_link_in_cwd(&link, cwd.as_deref()) {
+                log::warn!("could not open {uri}: {err}");
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("could not spawn link opener thread: {err}");
+    }
+}
+
+/// Open a file or directory location on a detached worker thread.
+pub(crate) fn open_file_location_async(raw_loc: String, cwd: Option<String>) {
+    let spawned = std::thread::Builder::new()
+        .name("unterm-open-link".into())
+        .spawn(move || {
+            if let Err(err) = open_file_location(&raw_loc, cwd.as_deref()) {
+                log::warn!("could not open {raw_loc}: {err}");
+            }
+        });
+    if let Err(err) = spawned {
+        log::warn!("could not spawn file opener thread: {err}");
+    }
+}
+
 pub fn parse_file_location(raw: &str) -> (&str, Option<u32>, Option<u32>) {
     let mut parts = raw.rsplitn(3, ':');
     let last = parts.next().unwrap_or("");
@@ -337,6 +368,69 @@ pub fn parse_file_location(raw: &str) -> (&str, Option<u32>, Option<u32>) {
     }
 }
 
+/// Decode a `file://` URI into a native Windows path (`C:\...` or `\\host\share\...`).
+///
+/// Passing raw `file:///C:/...` (especially with spaces or percent-encoded CJK
+/// directory names) straight to `ShellExecuteW` can invoke Explorer/URL DDE
+/// handlers that hang or fail; converting to a native path lets us open
+/// directories directly in `explorer.exe` without touching COM/DDE.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn file_uri_to_windows_path(uri: &str) -> Option<String> {
+    let rest = uri
+        .strip_prefix("file://")
+        .or_else(|| uri.strip_prefix("FILE://"))?;
+    // Strip URL fragment (`#L10-L20`) and query (`?...`) before decoding the path.
+    let rest = rest.split(['#', '?']).next().unwrap_or(rest);
+    let (authority, path_part) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => return None,
+    };
+    let decoded = percent_decode_utf8(path_part);
+    if authority.is_empty() || authority.eq_ignore_ascii_case("localhost") {
+        // `file:///C:/Users/...` -> `C:\Users\...`
+        let trimmed = decoded.strip_prefix('/').unwrap_or(&decoded);
+        let bytes = trimmed.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return Some(trimmed.replace('/', "\\"));
+        }
+        // Leading `/` without drive letter (e.g. UNC-style or root-relative)
+        if !trimmed.is_empty() {
+            return Some(trimmed.replace('/', "\\"));
+        }
+        None
+    } else {
+        // `file://server/share/dir` -> `\\server\share\dir`
+        Some(format!("\\\\{}{}", authority, decoded.replace('/', "\\")))
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 pub(crate) fn open_file_location(raw_loc: &str, cwd: Option<&str>) -> std::io::Result<()> {
     let (raw_path, line, col) = parse_file_location(raw_loc);
     let resolved = {
@@ -352,6 +446,11 @@ pub(crate) fn open_file_location(raw_loc: &str, cwd: Option<&str>) -> std::io::R
         }
     };
     let path_str = resolved.to_string_lossy().to_string();
+    // Directories open in the OS file manager (Explorer / Finder / xdg-open),
+    // never through a code editor's `--goto` file opener.
+    if line.is_none() && resolved.is_dir() {
+        return launch(&path_str);
+    }
     let goto_target = match (line, col) {
         (Some(l), Some(c)) => format!("{path_str}:{l}:{c}"),
         (Some(l), None) => format!("{path_str}:{l}"),
@@ -359,7 +458,6 @@ pub(crate) fn open_file_location(raw_loc: &str, cwd: Option<&str>) -> std::io::R
     };
 
     for (bin, flag) in [
-        ("agy", Some("--goto")),
         ("cursor", Some("--goto")),
         ("code", Some("--goto")),
         ("zed", None),
@@ -394,34 +492,60 @@ pub fn open(uri: &str) -> std::io::Result<()> {
 fn launch(uri: &str) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
     {
-        // Prefer Win32 ShellExecuteW directly: no cmd.exe quoting quirks,
-        // no console window flash, and respects the registered default browser.
         use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
-        use winapi::um::shellapi::ShellExecuteW;
+        use winapi::um::combaseapi::{CoInitializeEx, CoUninitialize};
+        use winapi::um::objbase::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE};
+        use winapi::um::shellapi::{
+            ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
+        };
         use winapi::um::winuser::SW_SHOWNORMAL;
+
+        let target_str = file_uri_to_windows_path(uri).unwrap_or_else(|| uri.to_string());
+        // Directories open directly in `explorer.exe` without invoking
+        // `ShellExecuteW` COM/DDE hooks (which can stall or pump nested modal
+        // loops when activating Explorer).
+        if std::path::Path::new(&target_str).is_dir() {
+            return std::process::Command::new("explorer.exe")
+                .arg(&target_str)
+                .spawn()
+                .map(|_| ());
+        }
 
         let wide = |text: &str| -> Vec<u16> {
             OsStr::new(text).encode_wide().chain(Some(0)).collect()
         };
         let verb = wide("open");
-        let target = wide(uri);
-        let result = unsafe {
-            ShellExecuteW(
+        let target = wide(&target_str);
+
+        struct ComGuard(bool);
+        impl Drop for ComGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    unsafe { CoUninitialize() };
+                }
+            }
+        }
+        let hr = unsafe {
+            CoInitializeEx(
                 std::ptr::null_mut(),
-                verb.as_ptr(),
-                target.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                SW_SHOWNORMAL,
+                COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE,
             )
         };
-        if (result as isize) > 32 {
+        let _com = ComGuard(hr >= 0);
+
+        let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        info.lpVerb = verb.as_ptr();
+        info.lpFile = target.as_ptr();
+        info.nShow = SW_SHOWNORMAL;
+        if unsafe { ShellExecuteExW(&mut info) } != 0 {
             return Ok(());
         }
-        // Fallback if ShellExecuteW returned an error code (<= 32).
+        // Fallback if ShellExecuteExW failed.
         crate::git::hidden_command("cmd")
-            .args(["/C", "start", "", uri])
+            .args(["/C", "start", "", &target_str])
             .spawn()
             .map(|_| ())
     }
@@ -692,5 +816,26 @@ mod tests {
         assert_eq!(path, "unterm-app/src/window.rs");
         assert_eq!(l, Some(9185));
         assert_eq!(c, Some(13));
+    }
+
+    #[test]
+    fn file_uri_decodes_to_windows_native_path() {
+        assert_eq!(
+            file_uri_to_windows_path("file:///C:/Users/zhitong/Desktop"),
+            Some("C:\\Users\\zhitong\\Desktop".to_string())
+        );
+        assert_eq!(
+            file_uri_to_windows_path("file:///C:/Users/zhitong/notes.md#L10-L20"),
+            Some("C:\\Users\\zhitong\\notes.md".to_string())
+        );
+        assert_eq!(
+            file_uri_to_windows_path("file://localhost/D:/my%20docs/%E6%96%87%E6%A1%A3"),
+            Some("D:\\my docs\\文档".to_string())
+        );
+        assert_eq!(
+            file_uri_to_windows_path("file://fileserver/share/folder%201"),
+            Some("\\\\fileserver\\share\\folder 1".to_string())
+        );
+        assert_eq!(file_uri_to_windows_path("https://example.com"), None);
     }
 }
