@@ -1109,7 +1109,7 @@ $Suites = @(
         Name = "app links"
         Package = "unterm-app"
         Filter = "links::tests::"
-        ExpectedCount = 22
+        ExpectedCount = 23
         RequiredTests = @(
             "links::tests::a_printed_url_is_a_link",
             "links::tests::a_marked_link_wins_over_the_text_that_looks_like_one",
@@ -1191,7 +1191,7 @@ $Suites = @(
         Name = "app input method"
         Package = "unterm-app"
         Filter = "ime::tests::"
-        ExpectedCount = 9
+        ExpectedCount = 10
         RequiredTests = @(
             "ime::tests::a_chinese_character_is_two_columns_wide",
             "ime::tests::the_caret_is_measured_in_columns_not_bytes",
