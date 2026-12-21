@@ -245,7 +245,7 @@ unterm-cli agent inbox`;
     </h1>
     <p class="mt-6 text-lg sm:text-xl text-notion-muted max-w-2xl mx-auto leading-relaxed text-balance">{t("home.hero.sub")}</p>
     <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
-      <a href="#v076" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition">✨ {isZhCN ? "v0.76.0 插件 · 连接器 · 审核员 · 手机端" : "v0.76.0 Plugins · Connectors · Reviewer · Mobile"}</a>
+      <a href="#v076" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition">✨ {isZhCN ? "v0.76.2 全栈安全加固 · 瘦身 6MB · 微信输入法修复 · AtomGit 自动更新" : "v0.76.2 Security Hardening · 6MB Slimmer · CJK IME Fix · AtomGit Updates"}</a>
       <a href="#pain-points" class="px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-400/40 hover:border-rose-300 text-rose-200 transition">⚡ {t("home.hero.pill.pain")}</a>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-notion-teal">⚔️ {t("home.hero.pill.fleet")}</span>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-purple-300">📊 {t("home.hero.pill.hud")}</span>
@@ -481,17 +481,17 @@ unterm-cli agent inbox`;
       <div class="max-w-3xl">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-xs font-mono text-emerald-300">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-          <span>{isZhCN ? "NEW IN V0.76.0 · 智能体运行时大版本更新" : "NEW IN V0.76.0 · THE AGENT RUNTIME RELEASE"}</span>
+          <span>{isZhCN ? "NEW IN V0.76.2 · 安全加固 · 减重 6MB · 智能体运行时" : "NEW IN V0.76.2 · SECURITY HARDENING · 6MB SLIMMER · AGENT RUNTIME"}</span>
         </div>
         <h2 class="mt-4 text-3xl sm:text-4xl font-semibold tracking-tight text-notion-ink text-balance">
           {isZhCN
-            ? "插件与密钥隔离连接器、事件触发与长期帮手、敏感操作审核员、局域网手机端，以及 38% 更快的 Claude 回看稳态。"
-            : "Plugins & secret-isolated connectors, event watchers & helpers, browser consequence reviewer, LAN/Tailscale mobile cockpit, and 38% faster jitter-free Claude repaints."}
+            ? "插件与密钥隔离连接器、全栈安全加固与 6MB 体积瘦身、Windows 微信输入法/防卡死精修，以及 AtomGit 自动更新闭环。"
+            : "Plugins & secret-isolated connectors, full-stack security hardening, 6 MB slimmer binaries, Windows CJK IME & ConPTY stability, and AtomGit auto-update fallback."}
         </h2>
         <p class="mt-3 text-notion-muted leading-relaxed">
           {isZhCN
-            ? "v0.76.0 把 Unterm 从「AI 可操控终端」进一步升级为完整的本地优先智能体运行时：扩展能力在 Core 旁独立运行、凭据不进智能体上下文、高风险动作有审核把关、离座可在手机上直接接手，同时让日常终端交互更稳更快。"
-            : "v0.76.0 expands Unterm into a full local-first agent runtime: companion plugins beside Core, OS-vault connectors that never leak tokens into prompts, consequence review on sensitive browser actions, zero-cloud mobile takeover, and a rock-steady terminal engine."}
+            ? "v0.76 系列把 Unterm 升级为完整的本地优先智能体运行时，并在 v0.76.2 完成全仓库 Code Review 加固：全链路 CSPRNG 与 fail-closed 鉴权、Windows ConPTY 零假死与微信输入法长句不丢字、安装包瘦身 ~6MB 与 CLI 聚焦 18 个核心命令、国内 AtomGit 镜像自动校验更新，以及 Windows MSI 原生零误报 + 自动加 PATH。"
+            : "The v0.76 series turns Unterm into a complete local-first agent runtime, hardened end-to-end in v0.76.2: OS CSPRNG & fail-closed MCP auth, non-blocking Windows ConPTY & CJK IME recovery, ~6 MB slimmer binaries with a focused 18-command CLI, AtomGit mirror auto-update fallback with SHA-256 verification, and AV-clean Windows MSI with automatic PATH setup."}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5 shrink-0">
