@@ -22,7 +22,7 @@ Dedicated agent guides:
 
 ## What it does
 
-- **Four control surfaces, one engine.** A local MCP server (line-delimited JSON-RPC 2.0 over TCP, bound to 127.0.0.1, token-gated; `unterm-cli mcp-stdio` bridges it to stdio with optional `--mcp-trim` saving ~30k tokens/turn), an HTTP Web Settings server, a CLI (`unterm-cli`, 38 commands), and the native GUI.
+- **Four control surfaces, one engine.** A local MCP server (line-delimited JSON-RPC 2.0 over TCP, bound to 127.0.0.1, token-gated; `unterm-cli mcp-stdio` bridges it to stdio with optional `--mcp-trim` saving ~30k tokens/turn), an HTTP Web Settings server, a focused CLI (`unterm-cli`, 18 core commands in `--help` with full inventory in `unterm-cli reference`), and the native GUI.
 - **165 MCP methods plus `auth.login`.** An agent calls `meta.surface` (or runs `unterm-cli reference`) once to receive the entire API live: every method with param schemas, every CLI subcommand, and every currently-bound keybinding.
 - **9 signed first-party AI agents.** Built-in installation, auth (including China Coding Plans for GLM/DeepSeek/Bailian/Ark), PATH repair (`unterm-cli agent repair-path`), and MCP wiring for Claude Code, Codex CLI, Antigravity (`agy`), Gemini CLI, OpenCode, Qwen Code, Aider, Kimi Code, and Trae Agent.
 - **Agent Cockpit & Fleet Arena.** Live per-pane agent state (`working` / `waiting` / `done` / `idle`), Agent Inbox (`Ctrl+Shift+A`), Active Agent Inspection (`Ctrl+Shift+I`), isolated Git worktree fleets (`unterm-cli fleet launch`), and `agent_session.delegate` / `agent_session.handover` for central multi-agent delegation and human takeover.
