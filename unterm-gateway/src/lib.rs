@@ -361,6 +361,10 @@ pub fn risk_of(method: &str) -> Option<Risk> {
         // Answering an approval is the act of granting power, and it is the
         // one thing an agent must never be able to do for itself.
         "approval.decide",
+        // Promoting or revoking agent trust changes the security boundary for
+        // subsequent calls and must require explicit destructive approval.
+        "agent.trust",
+        "agent.untrust",
     ];
     if DESTRUCTIVE.contains(&method) {
         return Some(Risk::Destructive);
@@ -473,8 +477,6 @@ pub fn risk_of(method: &str) -> Option<Risk> {
         "signal.",
         "workspace.save",
         "proxy.",
-        "agent.trust",
-        "agent.untrust",
         "agent.signal",
         "instance.set_title",
         "instance.focus",

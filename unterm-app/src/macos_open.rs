@@ -19,15 +19,16 @@ static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Paths macOS asked us to open since the last look.
 pub fn drain() -> Vec<PathBuf> {
-    std::mem::take(&mut *PENDING.lock().unwrap())
+    std::mem::take(&mut *PENDING.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 extern "C" fn open_urls(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject, urls: *mut AnyObject) {
-    // SAFETY: AppKit hands us an NSArray<NSURL>; we only read it, on the
-    // main thread, for the duration of this call.
-    unsafe {
-        let count: usize = msg_send![urls, count];
-        let mut pending = PENDING.lock().unwrap();
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // SAFETY: AppKit hands us an NSArray<NSURL>; we only read it, on the
+        // main thread, for the duration of this call.
+        unsafe {
+            let count: usize = msg_send![urls, count];
+            let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
         for index in 0..count {
             let url: *mut AnyObject = msg_send![urls, objectAtIndex: index];
             let is_file: bool = msg_send![url, isFileURL];
@@ -70,6 +71,7 @@ extern "C" fn open_urls(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject, 
             crate::tray::request_wake();
         }
     }
+    }));
 }
 
 static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -94,26 +96,29 @@ pub fn take_quit_request() -> bool {
 extern "C" fn should_terminate(_this: *mut AnyObject, _cmd: Sel, _app: *mut AnyObject) -> usize {
     const TERMINATE_CANCEL: usize = 0;
     const TERMINATE_NOW: usize = 1;
-    // `'why?'`, kAEQuitReason: present only when the system is the one
-    // quitting us (log out, restart, shutdown).
-    const QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
-    // SAFETY: called by AppKit on the main thread; we only read the Apple
-    // event being handled, if there is one.
-    let system_quit = unsafe {
-        let manager: *mut AnyObject =
-            msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
-        let event: *mut AnyObject = msg_send![manager, currentAppleEvent];
-        !event.is_null() && {
-            let reason: *mut AnyObject =
-                msg_send![event, attributeDescriptorForKeyword: QUIT_REASON];
-            !reason.is_null()
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // `'why?'`, kAEQuitReason: present only when the system is the one
+        // quitting us (log out, restart, shutdown).
+        const QUIT_REASON: u32 = u32::from_be_bytes(*b"why?");
+        // SAFETY: called by AppKit on the main thread; we only read the Apple
+        // event being handled, if there is one.
+        let system_quit = unsafe {
+            let manager: *mut AnyObject =
+                msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+            let event: *mut AnyObject = msg_send![manager, currentAppleEvent];
+            !event.is_null() && {
+                let reason: *mut AnyObject =
+                    msg_send![event, attributeDescriptorForKeyword: QUIT_REASON];
+                !reason.is_null()
+            }
+        };
+        if system_quit {
+            return TERMINATE_NOW;
         }
-    };
-    if system_quit {
-        return TERMINATE_NOW;
-    }
-    QUIT_REQUESTED.store(true, Ordering::SeqCst);
-    TERMINATE_CANCEL
+        QUIT_REQUESTED.store(true, Ordering::SeqCst);
+        TERMINATE_CANCEL
+    }))
+    .unwrap_or(TERMINATE_CANCEL)
 }
 
 /// The Dock, Finder or Spotlight asking an already-running Unterm for a
@@ -125,9 +130,11 @@ extern "C" fn should_handle_reopen(
     _app: *mut AnyObject,
     has_visible_windows: bool,
 ) -> bool {
-    if !has_visible_windows {
-        crate::tray::request_wake();
-    }
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !has_visible_windows {
+            crate::tray::request_wake();
+        }
+    }));
     true
 }
 
@@ -225,15 +232,20 @@ extern "C" fn service_tab_here(
     _user_data: *mut AnyObject,
     _error: *mut *mut AnyObject,
 ) {
-    let paths = unsafe { pasteboard_paths(pboard) };
-    trace(&format!("service tab-here with {paths:?}"));
-    if paths.is_empty() {
-        return;
-    }
-    PENDING.lock().unwrap().extend(paths);
-    // The same as a deep link: delivering a folder is asking for a window to
-    // put its tab in.
-    crate::tray::request_wake();
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let paths = unsafe { pasteboard_paths(pboard) };
+        trace(&format!("service tab-here with {paths:?}"));
+        if paths.is_empty() {
+            return;
+        }
+        PENDING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .extend(paths);
+        // The same as a deep link: delivering a folder is asking for a window to
+        // put its tab in.
+        crate::tray::request_wake();
+    }));
 }
 
 /// Services target "New Unterm Window Here": each path gets a window of its
@@ -245,37 +257,29 @@ extern "C" fn service_window_here(
     _user_data: *mut AnyObject,
     _error: *mut *mut AnyObject,
 ) {
-    let paths = unsafe { pasteboard_paths(pboard) };
-    trace(&format!("service window-here with {paths:?}"));
-    if paths.is_empty() {
-        return;
-    }
-    // A window in this process, not a second Unterm. This used to spawn
-    // `unterm start --cwd <path>`, and the process that came up was a fresh
-    // front end: it adopted every session the Core was holding and never
-    // opened the folder it was asked for -- the menu item named one folder
-    // and delivered a window full of other ones. Asking the running process
-    // is also the 31 ms path rather than the 587 ms one.
-    for path in paths {
-        // A file is as selectable as a folder in the Finder menu this comes
-        // from, and a shell cannot start in one. The tab queue reads the
-        // parent for exactly this reason; a window that skipped the step
-        // would fail to start its shell and open empty.
-        let dir = if path.is_dir() {
-            Some(path.clone())
-        } else {
-            path.parent().map(std::path::Path::to_path_buf)
-        };
-        let Some(dir) = dir else {
-            trace(&format!("service window-here: nowhere to open {path:?}"));
-            continue;
-        };
-        let id = unterm_engine::request_window_on(Some(dir.clone()), None, Vec::new());
-        trace(&format!(
-            "service window-here queued window {id} on {dir:?}"
-        ));
-    }
-    crate::tray::request_wake();
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let paths = unsafe { pasteboard_paths(pboard) };
+        trace(&format!("service window-here with {paths:?}"));
+        if paths.is_empty() {
+            return;
+        }
+        for path in paths {
+            let dir = if path.is_dir() {
+                Some(path.clone())
+            } else {
+                path.parent().map(std::path::Path::to_path_buf)
+            };
+            let Some(dir) = dir else {
+                trace(&format!("service window-here: nowhere to open {path:?}"));
+                continue;
+            };
+            let id = unterm_engine::request_window_on(Some(dir.clone()), None, Vec::new());
+            trace(&format!(
+                "service window-here queued window {id} on {dir:?}"
+            ));
+        }
+        crate::tray::request_wake();
+    }));
 }
 
 /// Teach the running application delegate to take openURLs. Call once, on

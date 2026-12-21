@@ -129,6 +129,14 @@ fn handle_client(mut stream: TcpStream, auth_token: &str, handler: &McpHandler) 
         }
     };
 
+    // Block DNS rebinding attacks: only accept loopback Host headers.
+    if let Some(host) = req.header("host") {
+        if !is_loopback_host(host) {
+            let _ = write_status_response(&mut stream, 403, "Forbidden", b"invalid host");
+            return Ok(());
+        }
+    }
+
     let origin = req.header("origin").filter(|o| is_app_origin(o)).map(str::to_string);
     let mut resp = if req.method == "OPTIONS" {
         // A preflight. Answered only for the app's own origin; anything
@@ -157,6 +165,16 @@ fn handle_client(mut stream: TcpStream, auth_token: &str, handler: &McpHandler) 
 /// Letting such a page read responses adds no new reach: every call still
 /// needs the bearer token, which only a local process that can read the
 /// Core's discovery record has.
+fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    let host_only = if let Some(inner) = trimmed.strip_prefix('[') {
+        inner.split(']').next().unwrap_or("")
+    } else {
+        trimmed.split(':').next().unwrap_or("")
+    };
+    host_only.eq_ignore_ascii_case("localhost") || host_only == "127.0.0.1" || host_only == "::1"
+}
+
 fn is_app_origin(origin: &str) -> bool {
     matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost")
 }

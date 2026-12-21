@@ -621,7 +621,12 @@ impl HostChannel {
 /// queued calls, and this thread reads replies. Sharing one thread would
 /// mean a call could not be sent while a reply was being awaited, which
 /// is exactly the situation the channel exists to serve.
-fn serve_host_channel(stream: TcpStream, running: &AtomicBool, pid: Option<u32>) -> Result<()> {
+fn serve_host_channel(
+    stream: TcpStream,
+    mut reader: BufReader<TcpStream>,
+    running: &AtomicBool,
+    pid: Option<u32>,
+) -> Result<()> {
     let channel = host_channel().clone();
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let mut writer = stream.try_clone().context("clone host channel stream")?;
@@ -648,10 +653,10 @@ fn serve_host_channel(stream: TcpStream, running: &AtomicBool, pid: Option<u32>)
         .ok();
     // A read timeout rather than a blocking read, so a stopping Core
     // does not have to wait for the window to hang up first.
-    stream
+    reader
+        .get_ref()
         .set_read_timeout(Some(Duration::from_millis(500)))
         .ok();
-    let mut reader = BufReader::new(stream);
     let mut line = String::new();
     loop {
         line.clear();
@@ -878,9 +883,13 @@ fn handle_stream(
     exit_when_idle: &AtomicBool,
     events: &Arc<EventHub>,
 ) -> Result<()> {
-    let reader = BufReader::new(stream.try_clone()?);
-    for line in reader.lines() {
-        let line = line?;
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 {
+            break;
+        }
         let request: Request = match serde_json::from_str(&line) {
             Ok(request) => request,
             Err(err) => {
@@ -959,7 +968,7 @@ fn handle_stream(
                 .get("pid")
                 .and_then(|v| v.as_u64())
                 .and_then(|v| u32::try_from(v).ok());
-            return serve_host_channel(stream, running, pid);
+            return serve_host_channel(stream, reader, running, pid);
         }
         if request.method == "core.shutdown" {
             // Decided here rather than in `dispatch`: whether to stop is
@@ -1777,14 +1786,20 @@ fn parse_scrollback_request(params: &serde_json::Value) -> ScrollbackTextRequest
 
 pub struct CoreClient {
     stream: TcpStream,
+    reader: BufReader<TcpStream>,
     token: String,
 }
 
 impl CoreClient {
-    /// Give up request/response framing and take the raw socket.
+    /// Give up request/response framing and take the socket + buffered reader.
     ///
-    /// For connections that change protocol after a handshake -- the
-    /// reverse channel does, once `core.host` is acknowledged.
+    /// Preserving `BufReader` ensures any bytes coalesced right after the
+    /// protocol-upgrade ack (such as `window_identity` on `core.host`) are
+    /// never discarded.
+    pub fn into_parts(self) -> (TcpStream, BufReader<TcpStream>) {
+        (self.stream, self.reader)
+    }
+
     pub fn into_stream(self) -> TcpStream {
         self.stream
     }
@@ -1819,8 +1834,10 @@ impl CoreClient {
         // after connecting.
         let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+        let reader = BufReader::new(stream.try_clone().context("clone core client stream")?);
         Ok(Self {
             stream,
+            reader,
             token: token.into(),
         })
     }
@@ -1843,7 +1860,7 @@ impl CoreClient {
         writeln!(self.stream, "{request}")?;
         self.stream.flush()?;
         let mut line = String::new();
-        BufReader::new(self.stream.try_clone()?).read_line(&mut line)?;
+        self.reader.read_line(&mut line)?;
         Ok(serde_json::from_str(&line).context("decode unterm-core response")?)
     }
 
@@ -2262,19 +2279,17 @@ impl HostChannelClient {
             "core.host",
             serde_json::json!({"pid": std::process::id()}),
         )?;
-        let stream = client.into_stream();
-        stream
+        let (stream, mut reader) = client.into_parts();
+        reader
+            .get_ref()
             .set_read_timeout(Some(Duration::from_millis(200)))
             .ok();
-        let writer = Arc::new(std::sync::Mutex::new(
-            stream.try_clone().context("clone host channel stream")?,
-        ));
+        let writer = Arc::new(std::sync::Mutex::new(stream));
         let stopping = Arc::new(AtomicBool::new(false));
         let worker_stopping = stopping.clone();
         let worker = std::thread::Builder::new()
             .name("core-host-client".into())
             .spawn(move || {
-                let mut reader = BufReader::new(stream);
                 let mut line = String::new();
                 while !worker_stopping.load(Ordering::Acquire) {
                     line.clear();
@@ -3193,6 +3208,22 @@ impl FrameCacheInner {
             .write()
             .expect("frame cache sessions lock poisoned")
             .retain(|s| s.id != pane_id);
+        self.last_refreshed_at
+            .lock()
+            .expect("frame cache timer lock poisoned")
+            .remove(&pane_id);
+        self.deferred_panes
+            .lock()
+            .expect("frame cache deferred lock poisoned")
+            .remove(&pane_id);
+        self.pending_refresh
+            .lock()
+            .expect("frame cache pending lock poisoned")
+            .remove(&pane_id);
+        self.visible_panes
+            .lock()
+            .expect("frame cache visibility lock poisoned")
+            .remove(&pane_id);
         if self
             .frames
             .write()
@@ -3224,6 +3255,22 @@ impl FrameCacheInner {
         self.frames
             .write()
             .expect("frame cache lock poisoned")
+            .clear();
+        self.last_refreshed_at
+            .lock()
+            .expect("frame cache timer lock poisoned")
+            .clear();
+        self.deferred_panes
+            .lock()
+            .expect("frame cache deferred lock poisoned")
+            .clear();
+        self.pending_refresh
+            .lock()
+            .expect("frame cache pending lock poisoned")
+            .clear();
+        self.visible_panes
+            .lock()
+            .expect("frame cache visibility lock poisoned")
             .clear();
         for session in &sessions {
             self.refresh(session.id);

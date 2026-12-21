@@ -23,6 +23,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use std::path::{Path, PathBuf};
 
 const REPO: &str = "zhitongblog/unterm";
+const ATOMGIT_API: &str = "https://atomgit.com/api/v5/repos/zhitongblog/unterm/releases/latest";
 
 /// A published release, as far as updating needs to know it.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -73,18 +74,73 @@ fn client() -> Result<reqwest::blocking::Client> {
 /// `UNTERM_UPDATE_API` replaces the API URL (a `file://` path is read), for
 /// tests.
 pub fn latest() -> Result<Release> {
-    let api = std::env::var("UNTERM_UPDATE_API")
-        .unwrap_or_else(|_| format!("https://api.github.com/repos/{REPO}/releases/latest"));
-    if let Some(path) = api.strip_prefix("file://") {
-        let body: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
-        return parse_release(&body);
+    if let Ok(api) = std::env::var("UNTERM_UPDATE_API") {
+        if let Some(path) = api.strip_prefix("file://") {
+            let body: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+            return parse_release(&body);
+        }
+        return from_api(&api);
     }
-    match from_api(&api) {
+    let prefer_atomgit = std::env::var("UNTERM_MIRROR")
+        .map(|v| v.eq_ignore_ascii_case("atomgit"))
+        .unwrap_or(false);
+    let github_api = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    if prefer_atomgit {
+        if let Ok(release) = from_atomgit_api() {
+            return Ok(release);
+        }
+    }
+    match from_api(&github_api) {
         Ok(release) => Ok(release),
-        Err(api_error) => from_release_page().with_context(|| {
-            format!("the GitHub API did not answer ({api_error:#}), and neither did the release page")
-        }),
+        Err(api_error) => match from_release_page() {
+            Ok(release) => Ok(release),
+            Err(page_error) => from_atomgit_api().with_context(|| {
+                format!(
+                    "GitHub API ({api_error:#}), GitHub release page ({page_error:#}), and AtomGit mirror all failed"
+                )
+            }),
+        },
     }
+}
+
+/// Fetch the latest release from the AtomGit mirror and hydrate SHA-256
+/// checksums from its `SHA256SUMS` asset so mirror downloads keep the same
+/// integrity verification as GitHub Releases.
+fn from_atomgit_api() -> Result<Release> {
+    let body: serde_json::Value = client()?
+        .get(ATOMGIT_API)
+        .header("Accept", "application/json")
+        .send()
+        .context("ask AtomGit for the latest release")?
+        .error_for_status()?
+        .json()?;
+    let mut release = parse_release(&body)?;
+    if release.url.contains("github.com") {
+        release.url = format!("https://atomgit.com/{REPO}/releases/tag/{}", release.tag);
+    }
+    let needs_digests = release.assets.iter().any(|asset| asset.sha256.is_none());
+    if needs_digests {
+        if let Some(sums_url) = release
+            .assets
+            .iter()
+            .find(|asset| asset.name == "SHA256SUMS")
+            .map(|asset| asset.url.clone())
+        {
+            if let Ok(resp) = client()?.get(&sums_url).send() {
+                if resp.status().is_success() {
+                    if let Ok(text) = resp.text() {
+                        let digests = parse_sums(&text);
+                        for asset in &mut release.assets {
+                            if asset.sha256.is_none() {
+                                asset.sha256 = digests.get(&asset.name).cloned();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(release)
 }
 
 fn from_api(url: &str) -> Result<Release> {

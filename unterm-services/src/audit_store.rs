@@ -403,7 +403,13 @@ fn needs_leading_newline(path: &Path) -> bool {
     matches!(tail_text(path), Some((_, false)))
 }
 
+fn append_lock() -> &'static parking_lot::Mutex<()> {
+    static LOCK: std::sync::OnceLock<parking_lot::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| parking_lot::Mutex::new(()))
+}
+
 fn append_in(dir: &Path, date: chrono::NaiveDate, entry: &serde_json::Value) -> anyhow::Result<()> {
+    let _guard = append_lock().lock();
     std::fs::create_dir_all(dir)?;
     let path = dir.join(file_name(date));
     let (seq, previous, ours) = tip_for(dir, &path);

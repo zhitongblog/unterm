@@ -543,11 +543,7 @@ fn launch(uri: &str) -> std::io::Result<()> {
         if unsafe { ShellExecuteExW(&mut info) } != 0 {
             return Ok(());
         }
-        // Fallback if ShellExecuteExW failed.
-        crate::git::hidden_command("cmd")
-            .args(["/C", "start", "", &target_str])
-            .spawn()
-            .map(|_| ())
+        Err(std::io::Error::last_os_error())
     }
     #[cfg(target_os = "macos")]
     {

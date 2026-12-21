@@ -83,10 +83,21 @@ pub fn load_api_key() -> Option<String> {
 }
 
 /// Local providers like Ollama do not require an API key.
+fn is_local_http_url(raw: &str) -> bool {
+    let Some(rest) = raw.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(inner) = authority.strip_prefix('[') {
+        inner.split(']').next().unwrap_or("")
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
 fn key_optional(cfg: &ApiAgentConfig) -> bool {
-    cfg.preset == "ollama"
-        || cfg.base_url.starts_with("http://127.0.0.1")
-        || cfg.base_url.starts_with("http://localhost")
+    cfg.preset == "ollama" || is_local_http_url(&cfg.base_url)
 }
 
 pub fn is_configured() -> bool {

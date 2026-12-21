@@ -185,10 +185,33 @@ fn now_iso() -> String {
 
 fn random_bytes<const N: usize>() -> [u8; N] {
     let mut out = [0u8; N];
-    for b in &mut out {
-        *b = fastrand::u8(..);
-    }
+    getrandom::fill(&mut out).expect("OS CSPRNG unavailable");
     out
+}
+
+fn write_private_file(path: &std::path::Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)?;
+        f.write_all(content.as_bytes())?;
+        f.sync_all().ok();
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&tmp, content)?;
+    }
+    std::fs::rename(&tmp, path)?;
+    Ok(())
 }
 
 fn sha256_hex(data: &[u8]) -> String {
@@ -337,14 +360,14 @@ fn load_or_init_config_unlocked() -> RemoteConfig {
         signing_key_hex: hex::encode(secret),
     };
     if let Ok(s) = serde_json::to_string_pretty(&cfg) {
-        let _ = std::fs::write(&path, s);
+        let _ = write_private_file(&path, &s);
     }
     cfg
 }
 
 fn save_config_unlocked(cfg: &RemoteConfig) -> Result<()> {
     let s = serde_json::to_string_pretty(cfg)?;
-    std::fs::write(config_path(), s)?;
+    write_private_file(&config_path(), &s)?;
     Ok(())
 }
 
@@ -401,7 +424,7 @@ pub fn generate_pairing_code() -> Result<PairingBundle> {
 
 pub fn generate_pairing_code_with_scope(scope: Option<&str>) -> Result<PairingBundle> {
     let cfg = load_or_init_config();
-    let code_num = fastrand::u32(100_000..1_000_000);
+    let code_num = (u32::from_le_bytes(random_bytes::<4>()) % 900_000) + 100_000;
     let code = format!("{:06}", code_num);
     let norm_scope = crate::harness::normalize_scope(scope);
     let created_at_ms = now_ms();
@@ -413,7 +436,7 @@ pub fn generate_pairing_code_with_scope(scope: Option<&str>) -> Result<PairingBu
         expires_at_ms,
         attempts: 0,
     };
-    std::fs::write(pairing_path(), serde_json::to_string_pretty(&rec)?)?;
+    write_private_file(&pairing_path(), &serde_json::to_string_pretty(&rec)?)?;
     Ok(build_pairing_bundle(&cfg, &rec))
 }
 
@@ -511,7 +534,7 @@ pub fn list_devices() -> Vec<PairedDevice> {
 }
 
 fn save_devices(devices: &[PairedDevice]) -> Result<()> {
-    std::fs::write(devices_path(), serde_json::to_string_pretty(devices)?)?;
+    write_private_file(&devices_path(), &serde_json::to_string_pretty(devices)?)?;
     Ok(())
 }
 
@@ -552,7 +575,7 @@ pub fn redeem_pairing_code(
             let _ = std::fs::remove_file(pairing_path());
             return Err(anyhow!("配对码错误次数过多，已作废，请在电脑端重新生成"));
         }
-        let _ = std::fs::write(pairing_path(), serde_json::to_string_pretty(&rec)?);
+        let _ = write_private_file(&pairing_path(), &serde_json::to_string_pretty(&rec)?);
         return Err(anyhow!("配对码不正确"));
     }
     // Single-use: consume immediately
@@ -930,7 +953,7 @@ fn handle_remote_conn(mut stream: TcpStream, handler: &Arc<McpHandler>) -> Resul
 
     let req = parse_http_request(&mut stream)?;
 
-    // CORS preflight
+    // CORS preflight (no wildcard ACAO — remote API is same-origin / paired app only)
     if req.method == "OPTIONS" {
         return write_http_raw(
             &mut stream,
@@ -939,7 +962,6 @@ fn handle_remote_conn(mut stream: TcpStream, handler: &Arc<McpHandler>) -> Resul
             "text/plain",
             b"",
             &[
-                ("Access-Control-Allow-Origin", "*"),
                 ("Access-Control-Allow-Headers", "Authorization, Content-Type"),
                 ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
             ],
@@ -1058,12 +1080,38 @@ fn handle_remote_conn(mut stream: TcpStream, handler: &Arc<McpHandler>) -> Resul
                 .or(bearer_token)
                 .or(cookie_token)
                 .unwrap_or_default();
-            if authenticate_device_token(&tok, &peer.ip().to_string()).is_none() {
+            let Some(preview_device) = authenticate_device_token(&tok, &peer.ip().to_string()) else {
                 return write_http_json(
                     &mut stream,
                     401,
                     "Unauthorized",
                     &json!({"error": "预览本地端口需要已配对的手机令牌 (?token=...)"}),
+                );
+            };
+            let mut excluded = vec![DEFAULT_REMOTE_PORT, load_or_init_config().port];
+            let info = unterm_services::server_info::read_current();
+            excluded.push(info.mcp_port);
+            excluded.push(info.http_port);
+            for inst in unterm_services::server_info::list_live_instances() {
+                excluded.push(inst.mcp_port);
+                excluded.push(inst.http_port);
+            }
+            if !crate::harness::is_likely_dev_port(target_port, &excluded) {
+                return write_http_json(
+                    &mut stream,
+                    403,
+                    "Forbidden",
+                    &json!({"error": format!("port {target_port} is not an allowed local dev preview port")}),
+                );
+            }
+            if preview_device.scope == "readonly"
+                && !matches!(req.method.as_str(), "GET" | "HEAD")
+            {
+                return write_http_json(
+                    &mut stream,
+                    403,
+                    "Forbidden",
+                    &json!({"error": "readonly device may only send GET/HEAD to preview ports"}),
                 );
             }
             return crate::harness::proxy_localhost_preview(
@@ -1914,7 +1962,7 @@ fn write_http_json(
         reason,
         "application/json; charset=utf-8",
         &body,
-        &[("Access-Control-Allow-Origin", "*")],
+        &[],
     )
 }
 

@@ -69,6 +69,14 @@ pub fn snapshot(version: &str) -> Result<Snapshot> {
         } else {
             std::fs::copy(&source, &target)
                 .with_context(|| format!("copy {}", source.display()))?;
+            if *name == "tasks.db" {
+                for suffix in ["-wal", "-shm"] {
+                    let sidecar_src = state.join(format!("tasks.db{suffix}"));
+                    if sidecar_src.exists() {
+                        let _ = std::fs::copy(&sidecar_src, destination.join(format!("tasks.db{suffix}")));
+                    }
+                }
+            }
         }
         files.push((*name).to_string());
     }
@@ -148,8 +156,21 @@ pub fn restore(id: &str, current_version: &str) -> Result<Snapshot> {
             let _ = std::fs::remove_dir_all(&target);
             copy_tree(&source, &target)?;
         } else {
+            if name == "tasks.db" {
+                for suffix in ["-wal", "-shm"] {
+                    let _ = std::fs::remove_file(state.join(format!("tasks.db{suffix}")));
+                }
+            }
             std::fs::copy(&source, &target)
                 .with_context(|| format!("restore {}", target.display()))?;
+            if name == "tasks.db" {
+                for suffix in ["-wal", "-shm"] {
+                    let sidecar_src = PathBuf::from(&snapshot.path).join(format!("tasks.db{suffix}"));
+                    if sidecar_src.exists() {
+                        let _ = std::fs::copy(&sidecar_src, state.join(format!("tasks.db{suffix}")));
+                    }
+                }
+            }
         }
     }
     Ok(snapshot)

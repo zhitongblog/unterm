@@ -5994,7 +5994,7 @@ impl McpHandler {
         //
         // Central on purpose: a per-method check is one somebody forgets to
         // add to the next destructive method, and the failure is silent.
-        if let Err(refusal) = self.gate_risky(method, params) {
+        if let Err(refusal) = self.gate_risky(ctx, method, params) {
             return Err(refusal);
         }
         let result = match method {
@@ -6004,8 +6004,8 @@ impl McpHandler {
             "agent.identify" => self.agent_identify(ctx, params),
             "agent.whoami" => self.agent_whoami(ctx),
             "agent.list_trusted" => Ok(crate::handler::trust_snapshot()),
-            "agent.trust" => self.agent_trust(params),
-            "agent.untrust" => self.agent_untrust(params),
+            "agent.trust" => self.agent_trust(ctx, params),
+            "agent.untrust" => self.agent_untrust(ctx, params),
             // Cockpit — agent state per pane, hook ingestion, inbox.
             "agent.status" => self.cockpit_agent_status(params),
             "agent.signal" => self.cockpit_agent_signal(ctx, params),
@@ -6045,7 +6045,10 @@ impl McpHandler {
             // Session management
             "session.list" => self.session_list(),
             "session.get" | "session.status" => self.session_get(params),
-            "session.create" => self.session_create(params),
+            "session.create" => {
+                self.gate_session_create(ctx, params)?;
+                self.session_create(params)
+            }
             "session.split" => self.session_split(params),
             "session.focus" => self.session_focus(params),
             "session.input" => self.session_input(params),
@@ -7213,15 +7216,67 @@ impl McpHandler {
     /// what makes "always allow" worth clicking; so does whatever the
     /// product's autonomy setting lets agents do unasked (never deleting,
     /// secrets or money).
-    fn gate_risky(&self, method: &str, params: &Value) -> Result<()> {
+    fn gate_session_create(&self, ctx: &ConnectionContext, params: &Value) -> Result<()> {
+        if crate::approvals::is_internal(ctx) {
+            return Ok(());
+        }
+        let command = params
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let argv = params
+            .get("argv")
+            .and_then(|v| v.as_array())
+            .filter(|a| !a.is_empty())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            });
+        if let Some(preview) = argv.as_deref().or(command) {
+            if let GateOutcome::Block(reason) =
+                self.gate_pty_write("session.create", 0, preview)?
+            {
+                return Err(anyhow!(reason));
+            }
+        }
+        let profile = params
+            .get("profile")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if profile.is_some() {
+            self.gate_risky_with_risk(
+                ctx,
+                "session.create",
+                unterm_gateway::Risk::CredentialAccess,
+                params,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn gate_risky(&self, ctx: &ConnectionContext, method: &str, params: &Value) -> Result<()> {
         let Some(risk) = unterm_gateway::risk_of(method) else { return Ok(()) };
+        self.gate_risky_with_risk(ctx, method, risk, params)
+    }
+
+    fn gate_risky_with_risk(
+        &self,
+        ctx: &ConnectionContext,
+        method: &str,
+        risk: unterm_gateway::Risk,
+        params: &Value,
+    ) -> Result<()> {
         if risk < unterm_gateway::Risk::ExternalSideEffect {
             return Ok(());
         }
+        if crate::approvals::is_internal(ctx) {
+            return Ok(());
+        }
         let destructive = risk == unterm_gateway::Risk::Destructive;
-        // A hosted session's host put this very call to a person or a rule
-        // before the agent could make it. Irreversible ones are asked again
-        // here, as they always were; the rest would be the same question twice.
         if !destructive && Self::hosted_session().is_some() {
             return Ok(());
         }
@@ -7233,19 +7288,9 @@ impl McpHandler {
             return Ok(());
         }
         let agent = current_agent_label();
-        // Only an identified agent is gated. Two reasons, and the second is
-        // the stronger one:
-        //
-        // The user driving `unterm-cli` *is* the user; raising a banner
-        // asking them to confirm the command they just typed is absurd, and
-        // on a headless Core it would refuse it outright.
-        //
-        // And an anonymous caller has no identity to trust. The escape hatch
-        // would have to be "always allow anonymous", which is a blanket hole
-        // for every unidentified caller at once — a worse outcome than not
-        // gating it. This product's trust model is agent-keyed throughout;
-        // the gate follows it rather than inventing a second one.
-        if agent == "anonymous" {
+        if agent == "anonymous"
+            && current_client_role() == Some(unterm_protocol::ProcessRole::Cli)
+        {
             return Ok(());
         }
         if cfg.mcp_trusted_agents.iter().any(|n| n == &agent)
@@ -7415,7 +7460,11 @@ impl McpHandler {
         // 1) Configured `Never` → no banner ever.
         // 2) Agent name on the static trust list → skip.
         // 3) User previously chose AlwaysAllow this session → skip.
-        if current_client_role() == Some(unterm_protocol::ProcessRole::Cli) {
+        // Only an unidentified human CLI skips confirmation; an identified
+        // agent claiming `role: "cli"` can never bypass gating.
+        if agent == "anonymous"
+            && current_client_role() == Some(unterm_protocol::ProcessRole::Cli)
+        {
             return Ok(GateOutcome::Allow);
         }
 
@@ -7969,7 +8018,12 @@ impl McpHandler {
     /// here because the MCP token is already an auth boundary;
     /// anyone with the token can write to a pane anyway, so trust
     /// management isn't a stronger capability.
-    fn agent_trust(&self, params: &Value) -> Result<Value> {
+    fn agent_trust(&self, ctx: &ConnectionContext, params: &Value) -> Result<Value> {
+        if !crate::approvals::is_internal(ctx) && current_agent_label() != "anonymous" {
+            return Err(anyhow!(
+                "refused: an agent cannot grant trust to itself; manage trust from Settings or CLI"
+            ));
+        }
         // The documented parameter is `agent` (and it's what the CLI
         // sends); `name` is kept for callers of the original shape.
         let name = params
@@ -7987,7 +8041,12 @@ impl McpHandler {
     /// confirmation banner again. Does NOT touch the static lua
     /// `mcp_trusted_agents` config (the user has to edit the file
     /// for that — surfaced in the Web Settings panel UI).
-    fn agent_untrust(&self, params: &Value) -> Result<Value> {
+    fn agent_untrust(&self, ctx: &ConnectionContext, params: &Value) -> Result<Value> {
+        if !crate::approvals::is_internal(ctx) && current_agent_label() != "anonymous" {
+            return Err(anyhow!(
+                "refused: an agent cannot modify trust settings; manage trust from Settings or CLI"
+            ));
+        }
         let name = params
             .get("agent")
             .or_else(|| params.get("name"))

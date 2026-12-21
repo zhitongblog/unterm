@@ -62,7 +62,7 @@ impl WinChild {
         let proc = self.proc.lock().unwrap().try_clone().unwrap();
         let res = unsafe { TerminateProcess(proc.as_raw_handle() as _, 1) };
         let err = IoError::last_os_error();
-        if res != 0 {
+        if res == 0 {
             Err(err)
         } else {
             Ok(())
@@ -91,7 +91,7 @@ impl ChildKiller for WinChildKiller {
     fn kill(&mut self) -> IoResult<()> {
         let res = unsafe { TerminateProcess(self.proc.as_raw_handle() as _, 1) };
         let err = IoError::last_os_error();
-        if res != 0 {
+        if res == 0 {
             Err(err)
         } else {
             Ok(())
@@ -149,17 +149,19 @@ impl std::future::Future for WinChild {
             Ok(Some(status)) => Poll::Ready(Ok(status)),
             Err(err) => Poll::Ready(Err(err).context("Failed to retrieve process exit status")),
             Ok(None) => {
-                struct PassRawHandleToWaiterThread(pub RawHandle);
-                unsafe impl Send for PassRawHandleToWaiterThread {}
+                // Move the cloned `OwnedHandle` into the waiter thread so the
+                // kernel handle remains valid for the entire duration of
+                // `WaitForSingleObject` (never use-after-close).
+                struct OwnedProcessHandle(OwnedHandle);
+                unsafe impl Send for OwnedProcessHandle {}
 
-                let proc = self.proc.lock().unwrap().try_clone()?;
-                let handle = PassRawHandleToWaiterThread(proc.as_raw_handle());
-
+                let proc = OwnedProcessHandle(self.proc.lock().unwrap().try_clone()?);
                 let waker = cx.waker().clone();
                 std::thread::spawn(move || {
                     unsafe {
-                        WaitForSingleObject(handle.0 as _, INFINITE);
+                        WaitForSingleObject(proc.0.as_raw_handle() as _, INFINITE);
                     }
+                    drop(proc);
                     waker.wake();
                 });
                 Poll::Pending

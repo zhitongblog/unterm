@@ -140,6 +140,23 @@ impl GlyphAtlas {
             return slot;
         }
 
+        // Guard against oversized glyphs (e.g. extreme font zoom on HiDPI)
+        // that exceed the atlas row width or GPU texture limit.
+        const MAX_ATLAS_DIM: usize = 4096;
+        if width > self.width || height > MAX_ATLAS_DIM || glyph.coverage.len() < width * height {
+            let slot = GlyphSlot {
+                x: 0,
+                y: 0,
+                width: 0,
+                height: 0,
+                bearing_x: glyph.bearing_x,
+                bearing_y: glyph.bearing_y,
+                advance_x: glyph.advance_x,
+            };
+            self.slots.insert(key, slot);
+            return slot;
+        }
+
         if self.pen_x + width > self.width {
             // Next shelf down.
             self.pen_x = 0;
@@ -147,6 +164,16 @@ impl GlyphAtlas {
             self.shelf_height = 0;
         }
         while self.shelf_y + height > self.height {
+            if self.height >= MAX_ATLAS_DIM {
+                // Evict all cached slots and start fresh rather than exceeding
+                // `max_texture_dimension_2d` and panicking inside wgpu.
+                self.slots.clear();
+                self.coverage.fill(0);
+                self.pen_x = 0;
+                self.shelf_y = 0;
+                self.shelf_height = 0;
+                break;
+            }
             self.grow();
         }
 

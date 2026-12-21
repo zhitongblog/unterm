@@ -82,7 +82,17 @@ pub fn render_for_registry(registry: &ProfileRegistry) -> String {
         any = true;
         out.push_str(&format!("# Profile: {}\n", profile.display_name));
         for (host, key_path) in &profile.ssh {
+            if host.chars().any(|c| c.is_control() || c.is_whitespace())
+                || key_path.chars().any(char::is_control)
+            {
+                continue;
+            }
             let expanded = expand_tilde(key_path);
+            let safe_key = if expanded.contains(' ') {
+                format!("\"{}\"", expanded.replace('"', ""))
+            } else {
+                expanded
+            };
             // Escape the id for inclusion in a shell double-quoted
             // string. IDs come from slugify so they can't contain `"`
             // or `\`, but defense in depth: anything weird we don't
@@ -90,7 +100,7 @@ pub fn render_for_registry(registry: &ProfileRegistry) -> String {
             let safe_id = sanitize_for_shell(id);
             out.push_str(&format!(
                 "Match host {host} exec \"test \\\"$UNTERM_PROFILE\\\" = \\\"{safe_id}\\\"\"\n\
-                 \tIdentityFile {expanded}\n\
+                 \tIdentityFile {safe_key}\n\
                  \tIdentitiesOnly yes\n\n"
             ));
         }
@@ -113,7 +123,22 @@ pub fn write_for_registry(registry: &ProfileRegistry) -> Result<()> {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("create dir {}", parent.display()))?;
     }
-    let tmp = path.with_extension("unterm.tmp");
+    let tmp = path.with_extension(format!("unterm.tmp.{}", std::process::id()));
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .with_context(|| format!("write temp file {}", tmp.display()))?;
+        f.write_all(body.as_bytes())
+            .with_context(|| format!("write temp file {}", tmp.display()))?;
+    }
+    #[cfg(not(unix))]
     std::fs::write(&tmp, &body).with_context(|| format!("write temp file {}", tmp.display()))?;
     std::fs::rename(&tmp, &path).with_context(|| format!("rename into {}", path.display()))?;
     Ok(())

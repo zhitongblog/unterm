@@ -314,8 +314,9 @@ pub fn proxy_localhost_preview(
     }
     upstream.flush()?;
 
+    const MAX_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
     let mut raw_resp = Vec::new();
-    upstream.read_to_end(&mut raw_resp)?;
+    upstream.take(MAX_PREVIEW_BYTES).read_to_end(&mut raw_resp)?;
 
     if let Some(token) = set_token_cookie {
         if let Some(pos) = raw_resp.windows(4).position(|w| w == b"\r\n\r\n") {
@@ -575,13 +576,25 @@ pub fn list_git_checkpoints(cwd: &str) -> Result<Vec<GitCheckpoint>> {
     Ok(list)
 }
 
+fn safe_checkpoint_ref(checkpoint_id: &str) -> Result<String> {
+    let trimmed = checkpoint_id
+        .strip_prefix("refs/unterm/checkpoints/")
+        .unwrap_or(checkpoint_id);
+    if trimmed.is_empty()
+        || trimmed.starts_with('.')
+        || trimmed.contains("..")
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(anyhow!("非法的检查点名称: {}", checkpoint_id));
+    }
+    Ok(format!("refs/unterm/checkpoints/{}", trimmed))
+}
+
 pub fn diff_git_checkpoint(cwd: &str, checkpoint_id: &str) -> Result<Value> {
     let root = resolve_git_root(cwd)?;
-    let ref_name = if checkpoint_id.starts_with("refs/") {
-        checkpoint_id.to_string()
-    } else {
-        format!("refs/unterm/checkpoints/{}", checkpoint_id)
-    };
+    let ref_name = safe_checkpoint_ref(checkpoint_id)?;
     let sha_out = silent_command("git")
         .current_dir(&root)
         .args(["rev-parse", "--verify", &ref_name])
@@ -607,7 +620,11 @@ pub fn diff_git_checkpoint(cwd: &str, checkpoint_id: &str) -> Result<Value> {
         .unwrap_or_default();
 
     let truncated_patch = if turn_diff.len() > 24_000 {
-        format!("{}...\n[Diff truncated at 24KB]", &turn_diff[..24_000])
+        let mut cut = 24_000;
+        while cut > 0 && !turn_diff.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        format!("{}...\n[Diff truncated at 24KB]", &turn_diff[..cut])
     } else {
         turn_diff
     };
@@ -623,11 +640,7 @@ pub fn diff_git_checkpoint(cwd: &str, checkpoint_id: &str) -> Result<Value> {
 
 pub fn restore_git_checkpoint(cwd: &str, checkpoint_id: &str) -> Result<Value> {
     let root = resolve_git_root(cwd)?;
-    let ref_name = if checkpoint_id.starts_with("refs/") {
-        checkpoint_id.to_string()
-    } else {
-        format!("refs/unterm/checkpoints/{}", checkpoint_id)
-    };
+    let ref_name = safe_checkpoint_ref(checkpoint_id)?;
     let sha_out = silent_command("git")
         .current_dir(&root)
         .args(["rev-parse", "--verify", &ref_name])

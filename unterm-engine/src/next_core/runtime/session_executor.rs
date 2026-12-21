@@ -45,13 +45,19 @@ pub(in crate::next_core) fn execute_mutation(command: RuntimeCommand) -> Result<
         }),
         RuntimeCommand::DestroySession { pane_id } => {
             let session = with_current_mut(|state| session_registry::destroy(state, pane_id))?;
-            // Terminate the child outside the runtime write lock, then drop the
-            // PTY master (`ClosePseudoConsole` on Windows) off-thread so a stuck
-            // conhost can never wedge `NextCoreRuntime` or the GUI.
-            session.child.lock().kill().ok();
+            // Terminate, reap (preventing Unix zombies), and drop the PTY
+            // master (`ClosePseudoConsole` on Windows) off-thread so a stuck
+            // conhost or slow kill can never wedge `NextCoreRuntime` or the GUI.
             let _ = std::thread::Builder::new()
                 .name(format!("pty-teardown-{pane_id}"))
-                .spawn(move || drop(session));
+                .spawn(move || {
+                    {
+                        let mut child = session.child.lock();
+                        child.kill().ok();
+                        let _ = child.try_wait();
+                    }
+                    drop(session);
+                });
             Ok(())
         }
         _ => bail!("runtime session executor expected focus/resize/ratio/destroy command"),

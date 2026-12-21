@@ -82,7 +82,7 @@ use workspace::WorkspaceCommand;
 #[derive(Debug, Parser)]
 #[command(
     name = "unterm-cli",
-    about = "Drive Unterm from a shell or a script",
+    about = "Drive Unterm from a shell or a script (run `unterm-cli reference` for the full command + MCP inventory)",
     version
 )]
 struct Opt {
@@ -127,7 +127,7 @@ enum SubCommand {
     )]
     Profile(ProfileCommand),
 
-    #[command(name = "proxy", about = "Manage Unterm's proxy via the MCP server")]
+    #[command(name = "proxy", about = "Manage Unterm's proxy via the MCP server", hide = true)]
     Proxy(ProxyCommand),
 
     #[command(name = "theme", about = "List/switch Unterm theme presets")]
@@ -139,10 +139,10 @@ enum SubCommand {
     #[command(name = "exec", about = "Run commands in a live pane via MCP")]
     Exec(ExecCommand),
 
-    #[command(name = "sessions", about = "Browse the recorded session archive")]
+    #[command(name = "sessions", about = "Browse the recorded session archive", hide = true)]
     Sessions(SessionsCommand),
 
-    #[command(name = "workspace", about = "Save or restore named pane workspaces")]
+    #[command(name = "workspace", about = "Save or restore named pane workspaces", hide = true)]
     Workspace(WorkspaceCommand),
 
     #[command(
@@ -159,40 +159,46 @@ enum SubCommand {
 
     #[command(
         name = "lang",
-        about = "List, set, or print the active interface locale"
+        about = "List, set, or print the active interface locale",
+        hide = true
     )]
     Lang(LangCommand),
 
-    #[command(name = "policy", about = "Inspect MCP write-policy decisions")]
+    #[command(name = "policy", about = "Inspect MCP write-policy decisions", hide = true)]
     Policy(PolicyCommand),
 
     #[command(
         name = "system",
-        about = "Process health, redacted diagnostics, and data snapshots"
+        about = "Process health, redacted diagnostics, and data snapshots",
+        hide = true
     )]
     System(SystemCommand),
 
     #[command(
         name = "scope",
-        about = "Workspaces: named roots that work is confined to, and blind to each other"
+        about = "Workspaces: named roots that work is confined to, and blind to each other",
+        hide = true
     )]
     Scope(ScopeCommand),
 
     #[command(
         name = "artifact",
-        about = "What tasks produced, addressed by content"
+        about = "What tasks produced, addressed by content",
+        hide = true
     )]
     Artifact(ArtifactCommand),
 
     #[command(
         name = "evidence",
-        about = "Export one task's whole story, verify a bundle, or check the audit chain"
+        about = "Export one task's whole story, verify a bundle, or check the audit chain",
+        hide = true
     )]
     Evidence(EvidenceCommand),
 
     #[command(
         name = "provider",
-        about = "Bind, pause, diagnose and revoke the capability providers Unterm can reach"
+        about = "Bind, pause, diagnose and revoke the capability providers Unterm can reach",
+        hide = true
     )]
     Provider(ProviderCommand),
 
@@ -216,19 +222,22 @@ enum SubCommand {
 
     #[command(
         name = "worktree",
-        about = "Create, list, squash-merge, or remove isolated Git worktrees for parallel AI agents"
+        about = "Create, list, squash-merge, or remove isolated Git worktrees for parallel AI agents",
+        hide = true
     )]
     Worktree(WorktreeCommand),
 
     #[command(
         name = "telemetry",
-        about = "Inspect live AI agent context window occupancy, token usage, and cost across panes"
+        about = "Inspect live AI agent context window occupancy, token usage, and cost across panes",
+        hide = true
     )]
     Telemetry(TelemetryCommand),
 
     #[command(
         name = "unzoo",
-        about = "Inspect Unzoo Browser synergy status, open localhost previews, or bridge frontend errors to terminal agents"
+        about = "Inspect Unzoo Browser synergy status, open localhost previews, or bridge frontend errors to terminal agents",
+        hide = true
     )]
     Unzoo(UnzooCommand),
 
@@ -285,7 +294,8 @@ enum SubCommand {
     #[command(
         name = "upload",
         about = "Upload a local file to your configured object storage \
-                 (Aliyun OSS / Tencent COS / Qiniu Kodo) and print the public URL"
+                 (Aliyun OSS / Tencent COS / Qiniu Kodo) and print the public URL",
+        hide = true
     )]
     Upload(UploadCommand),
 
@@ -317,7 +327,8 @@ enum SubCommand {
 
     #[command(
         name = "remote-core",
-        about = "Attach to a remote `unterm-core --headless` over an SSH port-forwarding tunnel"
+        about = "Attach to a remote `unterm-core --headless` over an SSH port-forwarding tunnel",
+        hide = true
     )]
     RemoteCore(RemoteCoreCommand),
 
@@ -334,25 +345,29 @@ enum SubCommand {
         name = "mcp-stdio",
         about = "Run an MCP (Model Context Protocol) stdio server that bridges \
                  an AI agent to this Unterm instance. Spawned automatically by \
-                 the agent launcher; rarely run by hand."
+                 the agent launcher; rarely run by hand.",
+        hide = true
     )]
     McpStdio(mcp_stdio::McpStdioCommand),
 
     #[command(
         name = "mcp-trim",
-        about = "Run another MCP stdio server and pass everything through, except that its tools/list names only the tools kept. Unzoo One mounts a browser this way for the agents it runs."
+        about = "Run another MCP stdio server and pass everything through, except that its tools/list names only the tools kept. Unzoo One mounts a browser this way for the agents it runs.",
+        hide = true
     )]
     McpTrim(mcp_trim::McpTrimCommand),
 
     #[command(
         name = "connector-stdio",
-        about = "Run a connected service (Settings › Connectors) as an MCP stdio server. Holds the service's key, so the agent that starts it never sees it."
+        about = "Run a connected service (Settings › Connectors) as an MCP stdio server. Holds the service's key, so the agent that starts it never sees it.",
+        hide = true
     )]
     ConnectorStdio(ConnectorStdioCommand),
 
     #[command(
         name = "api-agent",
-        about = "Run the built-in OpenAI/Anthropic-compatible API agent over stream-json."
+        about = "Run the built-in OpenAI/Anthropic-compatible API agent over stream-json.",
+        hide = true
     )]
     ApiAgent(api_agent::ApiAgentCommand),
 
@@ -370,16 +385,16 @@ enum SubCommand {
     )]
     Update(UpdateCommand),
 
-    #[command(name = "cli", about = "Legacy mux compatibility command")]
+    #[command(name = "cli", about = "Legacy mux compatibility command", hide = true)]
     Cli(LegacyCommand),
 
-    #[command(name = "show-keys", about = "Show effective key assignments")]
+    #[command(name = "show-keys", about = "Show effective key assignments", hide = true)]
     ShowKeys,
 
-    #[command(name = "ls-fonts", about = "Display font discovery locations")]
+    #[command(name = "ls-fonts", about = "Display font discovery locations", hide = true)]
     LsFonts,
 
-    #[command(name = "imgcat", about = "Output an image to the terminal")]
+    #[command(name = "imgcat", about = "Output an image to the terminal", hide = true)]
     Imgcat {
         /// Image file to print inline.
         #[arg(value_hint = ValueHint::FilePath)]
@@ -388,7 +403,8 @@ enum SubCommand {
 
     #[command(
         name = "set-working-directory",
-        about = "Emit an OSC 7 escape so Unterm learns the cwd"
+        about = "Emit an OSC 7 escape so Unterm learns the cwd",
+        hide = true
     )]
     SetWorkingDirectory {
         /// Directory to report. Defaults to the current directory.
@@ -396,20 +412,20 @@ enum SubCommand {
         path: Option<std::path::PathBuf>,
     },
 
-    #[command(name = "record", about = "Legacy recording compatibility command")]
+    #[command(name = "record", about = "Legacy recording compatibility command", hide = true)]
     Record(LegacyCommand),
 
-    #[command(name = "replay", about = "Legacy replay compatibility command")]
+    #[command(name = "replay", about = "Legacy replay compatibility command", hide = true)]
     Replay(LegacyCommand),
 
-    #[command(name = "ssh", about = "Open an SSH command in a new Unterm pane")]
+    #[command(name = "ssh", about = "Open an SSH command in a new Unterm pane", hide = true)]
     Ssh(LegacyCommand),
 
-    #[command(name = "connect", about = "Legacy mux connect compatibility command")]
+    #[command(name = "connect", about = "Legacy mux connect compatibility command", hide = true)]
     Connect(LegacyCommand),
 
     /// Generate shell completion information
-    #[command(name = "shell-completion")]
+    #[command(name = "shell-completion", hide = true)]
     ShellCompletion {
         /// Which shell to generate for
         #[arg(long, value_parser)]

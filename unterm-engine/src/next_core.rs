@@ -124,7 +124,12 @@ struct NextCoreSession {
 
 impl Drop for NextCoreSession {
     fn drop(&mut self) {
-        self.child.lock().kill().ok();
+        if let Some(mut child) = self.child.try_lock() {
+            if matches!(child.try_wait(), Ok(None)) {
+                child.kill().ok();
+                let _ = child.try_wait();
+            }
+        }
     }
 }
 

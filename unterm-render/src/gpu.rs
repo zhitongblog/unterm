@@ -557,9 +557,23 @@ fn upload_image(
     height: u32,
     rgba: &[u8],
 ) -> wgpu::Texture {
+    let max_dim = device.limits().max_texture_dimension_2d.max(1);
+    let expected_bytes = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4));
+    let valid = width >= 1
+        && height >= 1
+        && width <= max_dim
+        && height <= max_dim
+        && expected_bytes == Some(rgba.len());
+    let (safe_w, safe_h, pixels): (u32, u32, &[u8]) = if valid {
+        (width, height, rgba)
+    } else {
+        (1, 1, &[0, 0, 0, 0])
+    };
     let size = wgpu::Extent3d {
-        width: width.max(1),
-        height: height.max(1),
+        width: safe_w,
+        height: safe_h,
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -579,7 +593,7 @@ fn upload_image(
             origin: wgpu::Origin3d::ZERO,
             aspect: wgpu::TextureAspect::All,
         },
-        rgba,
+        pixels,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(size.width * 4),

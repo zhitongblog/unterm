@@ -11,9 +11,7 @@ pub mod gpu;
 pub mod quads;
 pub mod text;
 
-pub mod backend;
 pub mod box_glyphs;
-pub mod consumer;
 pub mod decorations;
 pub mod rounded;
 pub mod strokes;

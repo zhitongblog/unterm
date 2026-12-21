@@ -26,6 +26,7 @@ use std::time::Duration;
 const POLL_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60); // 6h
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(20); // give the GUI a moment to settle
 const REPO: &str = "zhitongblog/unterm";
+const ATOMGIT_API: &str = "https://atomgit.com/api/v5/repos/zhitongblog/unterm/releases/latest";
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -93,23 +94,42 @@ pub fn check_once() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Hit api.github.com for the latest release tag. No auth — relies on
-/// the unauth rate limit (60/hr/IP) which is plenty for one check
-/// every 6h plus the occasional manual recheck.
+/// Fetch the latest release tag from GitHub, falling back to the AtomGit
+/// mirror (or preferring AtomGit first when `UNTERM_MIRROR=atomgit`) so users
+/// in regions where `api.github.com` is slow or unreachable still get update
+/// checks reliably.
 fn fetch_latest_tag() -> anyhow::Result<String> {
-    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
         .build()?;
-    let text = client
-        .get(&url)
-        .header("User-Agent", "unterm-update-check")
-        .header("Accept", "application/vnd.github+json")
-        .send()?
-        .error_for_status()?
-        .text()?;
-    parse_tag(&text)
+    let github_url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    let prefer_atomgit = std::env::var("UNTERM_MIRROR")
+        .map(|v| v.eq_ignore_ascii_case("atomgit"))
+        .unwrap_or(false);
+    let endpoints: [(&str, &str); 2] = if prefer_atomgit {
+        [(ATOMGIT_API, "application/json"), (github_url.as_str(), "application/vnd.github+json")]
+    } else {
+        [(github_url.as_str(), "application/vnd.github+json"), (ATOMGIT_API, "application/json")]
+    };
+    let mut last_err = None;
+    for (url, accept) in endpoints {
+        match client
+            .get(url)
+            .header("User-Agent", "unterm-update-check")
+            .header("Accept", accept)
+            .send()
+            .and_then(|resp| resp.error_for_status())
+            .and_then(|resp| resp.text())
+        {
+            Ok(text) => match parse_tag(&text) {
+                Ok(tag) => return Ok(tag),
+                Err(err) => last_err = Some(err),
+            },
+            Err(err) => last_err = Some(err.into()),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("all update endpoints failed")))
 }
 
 fn parse_tag(json_text: &str) -> anyhow::Result<String> {

@@ -149,29 +149,37 @@ fn tty_name(fd: RawFd) -> Option<PathBuf> {
 /// The implementation of this function relies on `/dev/fd` being available
 /// to provide the list of open fds.  Any errors in enumerating or closing
 /// the fds are silently ignored.
+/// Async-signal-safe fd cleanup for `pre_exec` (post-`fork`, pre-`exec`).
+/// Must perform zero heap allocations so it cannot deadlock on allocator locks
+/// held by another thread at the moment of `fork()`.
 pub fn close_random_fds() {
-    // FreeBSD, macOS and presumably other BSDish systems have /dev/fd as
-    // a directory listing the current fd numbers for the process.
-    //
-    // On Linux, /dev/fd is a symlink to /proc/self/fd
-    if let Ok(dir) = std::fs::read_dir("/dev/fd") {
-        let mut fds = vec![];
-        for entry in dir {
-            if let Some(num) = entry
-                .ok()
-                .map(|e| e.file_name())
-                .and_then(|s| s.into_string().ok())
-                .and_then(|n| n.parse::<libc::c_int>().ok())
-            {
-                if num > 2 {
-                    fds.push(num);
-                }
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    {
+        // Fast kernel bulk-close when supported (Linux >= 5.9, FreeBSD).
+        #[cfg(target_os = "linux")]
+        {
+            if unsafe { libc::syscall(libc::SYS_close_range, 3usize, usize::MAX, 0usize) } == 0 {
+                return;
             }
         }
-        for fd in fds {
-            unsafe {
-                libc::close(fd);
+        #[cfg(target_os = "freebsd")]
+        {
+            if unsafe { libc::close_range(3, libc::c_uint::MAX, 0) } == 0 {
+                return;
             }
+        }
+    }
+    let max_fd = unsafe {
+        let mut rl = std::mem::zeroed::<libc::rlimit>();
+        if libc::getrlimit(libc::RLIMIT_NOFILE, &mut rl) == 0 && rl.rlim_cur > 0 {
+            (rl.rlim_cur as u64).min(4096) as libc::c_int
+        } else {
+            1024
+        }
+    };
+    for fd in 3..max_fd {
+        unsafe {
+            libc::close(fd);
         }
     }
 }

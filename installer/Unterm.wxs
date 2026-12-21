@@ -65,19 +65,18 @@
       TerminateProcess="1"
       RebootPrompt="no" />
 
-    <!-- Stop Unterm processes AND only Unterm's own bundled OpenConsole.exe
-         (path-scoped to [INSTALLFOLDER], never touching Windows Terminal's
-         OpenConsole.exe).
-         1. Immediate action before InstallValidate: prevents Windows Installer
-            Restart Manager from prompting "unable to close OpenConsole" during
-            interactive upgrades (OpenConsole.exe has no GUI window for WM_CLOSE,
-            and WixCloseApplications runs after InstallValidate).
+    <!-- Stop Unterm processes (and their child ConPTY OpenConsole trees via /T,
+         never touching Windows Terminal's own OpenConsole.exe) using native
+         taskkill.exe instead of hidden PowerShell so AV/EDR heuristics are not
+         triggered during install or upgrade.
+         1. Immediate action before InstallValidate: prevents Restart Manager
+            from prompting "unable to close OpenConsole" during interactive
+            upgrades.
          2. Elevated deferred action before InstallFiles: cleans up any
-            administrator-owned OpenConsole.exe that the unelevated immediate
-            pass could not terminate before files are overwritten. -->
+            administrator-owned Unterm process tree before files are replaced. -->
     <SetProperty
       Id="WixQuietExecCmdLine"
-      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; $dir='[INSTALLFOLDER]'; Stop-Process -Name unterm,unterm-core,unterm-cli -Force; Get-Process -Name OpenConsole | Where-Object Path -like ($dir + '*') | Stop-Process -Force&quot;"
+      Value="&quot;[System64Folder]taskkill.exe&quot; /F /T /IM unterm.exe /IM unterm-core.exe /IM unterm-cli.exe"
       Before="CloseUntermBeforeValidate"
       Sequence="execute" />
     <CustomAction
@@ -88,7 +87,7 @@
       Return="ignore" />
     <SetProperty
       Id="CloseUntermOpenConsoleDeferred"
-      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -Command &quot;$ErrorActionPreference='SilentlyContinue'; $dir='[INSTALLFOLDER]'; Get-Process -Name OpenConsole | Where-Object Path -like ($dir + '*') | Stop-Process -Force&quot;"
+      Value="&quot;[System64Folder]taskkill.exe&quot; /F /T /IM unterm.exe /IM unterm-core.exe /IM unterm-cli.exe"
       Before="CloseUntermOpenConsoleDeferred"
       Sequence="execute" />
     <CustomAction
@@ -149,6 +148,23 @@
       </Component>
       <Component Id="UntermCliExe" Guid="2C81E2F0-2E83-4B73-9F1B-5C4A7B3C7CE0">
         <File Source="$(var.SourceDir)\unterm-cli.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="UntermPathEnv" Guid="A7F4C8E2-3B19-4D6A-9E51-8C2F4A7B6D10">
+        <Environment
+          Id="UntermSystemPath"
+          Name="PATH"
+          Value="[INSTALLFOLDER]"
+          Permanent="no"
+          Part="last"
+          Action="set"
+          System="yes" />
+        <RegistryValue
+          Root="HKLM"
+          Key="Software\Unzoo AI\Unterm"
+          Name="PathAdded"
+          Type="integer"
+          Value="1"
+          KeyPath="yes" />
       </Component>
       <!-- The engine daemon. The GUI and CLI spawn it from beside their own
            executable (ensure_running); an install without it silently falls

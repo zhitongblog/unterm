@@ -90,12 +90,10 @@ pub struct Status {
     pub notice: Option<String>,
     /// This window could not reach the Core and is keeping its sessions in
     /// this process, so they die with it.
-    ///
-    /// Standing state, not an event: it is true for the whole life of the
-    /// process, which is exactly why a notice is the wrong place for it --
-    /// one scrolls past in two seconds and the window then looks normal for
-    /// days while being the arrangement the user did not choose.
     pub core_local: bool,
+    /// Newer release tag discovered by the background update check, when one
+    /// is available. Shown as a clickable persistent pill in the status bar.
+    pub update_available: Option<String>,
 }
 
 /// What a segment is, so a press on it can do what 0.57.4's did.
@@ -113,6 +111,7 @@ pub enum SegmentKind {
     Profile,
     Notice,
     Core,
+    Update,
 }
 
 /// One piece of the bar.
@@ -435,6 +434,17 @@ pub fn segments(status: &Status, columns: usize) -> Vec<Segment> {
             &mut segments,
         );
     }
+    if let Some(tag) = status.update_available.as_deref() {
+        if !tag.is_empty() {
+            segments.push(Segment {
+                text: format!("\u{2191} {tag}"),
+                dim: false,
+                teal_from: Some(0),
+                error: false,
+                kind: SegmentKind::Update,
+            });
+        }
+    }
     segments
 }
 
@@ -481,6 +491,7 @@ mod tests {
             profile: None,
             notice: None,
             core_local: false,
+            update_available: None,
         }
     }
 

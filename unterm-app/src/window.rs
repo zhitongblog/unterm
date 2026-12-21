@@ -306,6 +306,7 @@ fn attach_backdrop(live: &mut Live, shared: &SharedGpu, format: wgpu::TextureFor
     }
     live.surface = surface;
     live.composition = Some(composition);
+    live.present_mode = preferred_present_mode(&capabilities);
     live.alpha_mode = wgpu::CompositeAlphaMode::PreMultiplied;
     live.mica = true;
     log::info!("mica: the frame shows Mica Alt");
@@ -360,6 +361,7 @@ fn attach_backdrop(live: &mut Live, shared: &SharedGpu, format: wgpu::TextureFor
             desired_maximum_frame_latency: 1,
         },
     );
+    live.present_mode = preferred_present_mode(&capabilities);
     if let Some(error) = pollster::block_on(shared.device.pop_error_scope()) {
         log::info!("vibrancy: surface reconfigure failed ({error}); keeping opaque frame");
         return;
@@ -1635,6 +1637,10 @@ struct Live {
     /// The composition tree the surface presents through, when the frame is
     /// see-through for Mica. Dropped after the surface that uses it.
     composition: Option<crate::win_chrome::Composition>,
+    /// The surface present mode chosen for this window's adapter/platform
+    /// (e.g. `Mailbox` on Windows, `AutoVsync` elsewhere) so resize/reconfigure
+    /// never silently downgrades it.
+    present_mode: wgpu::PresentMode,
     /// How the surface's alpha reaches the compositor: `PreMultiplied`
     /// behind Mica, the platform's default otherwise.
     alpha_mode: wgpu::CompositeAlphaMode,
@@ -2189,6 +2195,7 @@ impl App {
         let background =
             picture.map(|image| renderer.upload_image(image.width, image.height, &image.rgba));
         crate::startup_trace::mark("background.ready");
+        let present_mode = preferred_present_mode(&surface.get_capabilities(&shared.adapter));
         let live = Live {
             window,
             surface,
@@ -2202,6 +2209,7 @@ impl App {
             width: (window_width as u32).max(1),
             height: (window_height as u32).max(1),
             composition: None,
+            present_mode,
             alpha_mode: wgpu::CompositeAlphaMode::Auto,
             mica: false,
         };
@@ -2482,7 +2490,6 @@ impl App {
         self.append_bell_flash(&mut quads);
         self.append_hovered_link(&mut quads);
         self.append_ghost_text(&mut quads);
-        self.append_preedit(&mut quads);
         self.append_search_matches(&mut quads);
         self.append_search_bar(window_width, &mut quads);
         self.append_copy_mode(&mut quads);
@@ -2491,6 +2498,7 @@ impl App {
         // Everything from here up is a panel, and a panel has to cover what
         // is behind it rather than sit in the same layer as it.
         let overlays = quads.mark();
+        self.append_preedit(&mut quads);
         self.append_inbox(window_width, &mut quads);
         self.append_git_panel(window_width, &mut quads);
         self.append_composer(window_width, &mut quads);
@@ -2638,9 +2646,9 @@ impl App {
         let Some(live) = self.window.state.as_ref() else {
             return false;
         };
+        let pane = self.pane_under_pointer().unwrap_or(live.session_id);
         let metrics = self.window.font.metrics();
-        let left = self.terminal_left();
-        let top = self.terminal_top();
+        let (left, top) = self.session_origin(pane);
         let column = ((self.window.pointer.0 - left).max(0.0) / metrics.width.max(1.0)) as usize;
         let row = ((self.window.pointer.1 - top).max(0.0) / metrics.height.max(1.0)) as usize;
 
@@ -2651,7 +2659,7 @@ impl App {
         };
         match crate::mouse::route(self.window.mouse_modes, kind, button, column, row, held) {
             crate::mouse::Route::ToProgram(event) => {
-                let _ = self.engine.report_mouse(live.session_id, event);
+                let _ = self.engine.report_mouse(pane, event);
                 true
             }
             crate::mouse::Route::ToTerminal => false,
@@ -3128,6 +3136,7 @@ impl App {
                 .is_some_and(|until| until > std::time::Instant::now()),
             // Decided once, at startup, and true for the rest of the process.
             core_local: crate::engine_backend::core_fallback_reason().is_some(),
+            update_available: crate::updates::available(),
         }
     }
 
@@ -4540,6 +4549,7 @@ impl App {
                         | crate::statusbar::SegmentKind::Proxy
                         | crate::statusbar::SegmentKind::Profile
                         | crate::statusbar::SegmentKind::Core
+                        | crate::statusbar::SegmentKind::Update
                 )
             );
         let icon = if self.window.dragging_sidebar_width || self.sidebar_grip_at(x, y) {
@@ -7124,7 +7134,7 @@ impl App {
             let _ = self.engine.destroy_session(session.id);
             return;
         }
-        self.window.tabs.set_active_pane(session.id);
+        self.focus_session(session.id);
         self.resize_panes();
         self.show_notice(unterm_services::i18n::t("interaction.split"));
         if let Some(live) = self.window.state.as_ref() {
@@ -10150,6 +10160,9 @@ impl App {
                 if let Some(reason) = crate::engine_backend::core_fallback_reason() {
                     self.show_notice(reason.to_string());
                 }
+            }
+            Some(crate::statusbar::SegmentKind::Update) => {
+                crate::updates::install();
             }
             _ => {}
         }
@@ -16619,6 +16632,7 @@ impl App {
             return;
         }
         self.window.preedit = crate::ime::Preedit::default();
+        self.window.active_selection = None;
         if self.commit_ime_to_modal(text) {
             self.window.drawn_revision = None;
             if let Some(live) = self.window.state.as_ref() {
@@ -17913,7 +17927,7 @@ impl Live {
                 format,
                 width: self.width,
                 height: self.height,
-                present_mode: wgpu::PresentMode::AutoVsync,
+                present_mode: self.present_mode,
                 alpha_mode: self.alpha_mode,
                 view_formats: vec![],
                 desired_maximum_frame_latency: 1,
@@ -18076,13 +18090,14 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::DroppedFile(path) => {
-                // A file dropped on the terminal types its path, quoted when
-                // the shell would need it to be -- ready to be an argument.
+                // A file dropped on the terminal types its path, quoted safely
+                // for the host shell so `$()`, backticks, and spaces cannot
+                // trigger command substitution.
                 let text = path.display().to_string();
                 let plain = text
                     .chars()
                     .all(|ch| ch.is_alphanumeric() || "_-./:\\~".contains(ch));
-                let quoted = if plain { text } else { format!("\"{text}\"") };
+                let quoted = if plain { text } else { shell_quoted_path(&text) };
                 let pane = self.focused_session();
                 let _ = self.engine.paste_input(pane, &quoted);
                 self.window.drawn_revision = None;
@@ -18556,6 +18571,12 @@ impl ApplicationHandler for App {
                         return;
                     }
                     self.run_key_action(action, live_session_id);
+                    return;
+                }
+
+                // Do not leak literal characters to the shell when Command/Super
+                // is held (e.g. an unbound Cmd+<key> on macOS).
+                if self.window.super_held {
                     return;
                 }
 
@@ -19051,6 +19072,17 @@ impl ApplicationHandler for App {
                         self.open_unzoo_hub();
                         self.window.drawn_revision = None;
                         return;
+                    }
+                }
+                // Clicking an unfocused split pane brings it to the front
+                // before forwarding mouse events so clicks never land in a
+                // different pane than the one the user clicked.
+                if button == MouseButton::Left && state == ElementState::Pressed {
+                    if let Some(pane) = self.pane_under_pointer() {
+                        if pane != self.focused_session() {
+                            self.focus_session(pane);
+                            return;
+                        }
                     }
                 }
                 if self.report_mouse(kind, engine_button) {
@@ -19589,6 +19621,35 @@ impl ApplicationHandler for App {
             self.window.quiet_since = None;
         }
         self.tick();
+        // Keep visible parked windows updating when their pane output changes,
+        // instead of stalling until the user focuses them.
+        const PARKED_UNANSWERED: std::time::Duration = std::time::Duration::from_millis(100);
+        for parked in &mut self.parked {
+            if parked.state.occluded {
+                continue;
+            }
+            let Some(live) = parked.state.state.as_ref() else {
+                continue;
+            };
+            let asked_just_now = parked
+                .state
+                .redraw_requested_at
+                .is_some_and(|at| at.elapsed() < PARKED_UNANSWERED);
+            if asked_just_now {
+                continue;
+            }
+            let panes: Vec<usize> = parked
+                .state
+                .tab_id
+                .map(|tid| parked.state.tabs.pane_ids(tid))
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| vec![live.session_id]);
+            let revision = self.engine.render_generation(&panes);
+            if Some(revision) != parked.state.drawn_revision {
+                live.window.request_redraw();
+                parked.state.redraw_requested_at = Some(std::time::Instant::now());
+            }
+        }
         // Waiting until the next tick rather than spinning. Something has to
         // ask the engine whether a shell has written -- nothing wakes the loop
         // when one does -- but asking as fast as the CPU allows is how this

@@ -155,8 +155,10 @@ impl TerminalParser {
                     let sequence = std::mem::take(sequence);
                     Self::handle_csi(screen, &sequence);
                     self.state = ParserState::Ground;
-                } else {
+                } else if sequence.len() < 4096 {
                     sequence.push(c);
+                } else {
+                    self.state = ParserState::Ground;
                 }
             }
             ParserState::Osc(ref mut sequence) => match c {
@@ -169,7 +171,18 @@ impl TerminalParser {
                     let sequence = std::mem::take(sequence);
                     self.state = ParserState::OscEscape(sequence);
                 }
-                _ => sequence.push(c),
+                _ => {
+                    let max_len = if sequence.starts_with("1337;") || sequence.starts_with("52;") {
+                        16 * 1024 * 1024
+                    } else {
+                        64 * 1024
+                    };
+                    if sequence.len() < max_len {
+                        sequence.push(c);
+                    } else {
+                        self.state = ParserState::Ground;
+                    }
+                }
             },
             ParserState::OscEscape(ref mut sequence) => {
                 if c == '\\' {

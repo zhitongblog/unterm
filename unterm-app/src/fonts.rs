@@ -131,18 +131,18 @@ pub fn bundled_face(name: &str, pixel_size: u32) -> Option<FontFace> {
         .and_then(|path| FontFace::open_in_memory(&path, pixel_size).ok())
 }
 
-/// The bundled faces this build can actually find.
-fn bundled_faces(pixel_size: u32) -> Vec<FontFace> {
+/// The bundled faces this build can actually find, tagged with their file name.
+fn bundled_faces(pixel_size: u32) -> Vec<(&'static str, FontFace)> {
     let dirs = bundled_font_dirs();
     let mut faces = Vec::new();
-    for name in BUNDLED {
+    for &name in BUNDLED {
         let found = dirs
             .iter()
             .map(|dir| dir.join(name))
             .find(|path| path.is_file());
         match found {
             Some(path) => match FontFace::open_in_memory(&path, pixel_size) {
-                Ok(face) => faces.push(face),
+                Ok(face) => faces.push((name, face)),
                 Err(err) => log::warn!("bundled font {path:?} would not open: {err:#}"),
             },
             None => log::warn!("bundled font {name} is not beside this build"),
@@ -184,9 +184,14 @@ impl FontStack {
         // none of them under a monochrome pass. In front, it swallows every one
         // of those and they come out blank. It belongs at the very end, where
         // it answers only for what nothing else has.
-        let mut bundled = bundled_faces(pixel_size);
-        let emoji = (bundled.len() > 1).then(|| bundled.remove(1));
-        faces.extend(bundled);
+        let mut emoji = Vec::new();
+        for (name, face) in bundled_faces(pixel_size) {
+            if name.contains("Emoji") {
+                emoji.push(face);
+            } else {
+                faces.push(face);
+            }
+        }
 
         let mut seen: Vec<String> = Vec::new();
         for family in wanted {
@@ -631,7 +636,7 @@ mod bundled_tests {
             ("remote", '\u{eb3a}'),
         ] {
             assert!(
-                face.has_glyph(ch),
+                face.1.has_glyph(ch),
                 "the bundled symbols face has no {name} ({ch:?})"
             );
         }

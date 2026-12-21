@@ -1059,7 +1059,11 @@ fn tail(s: &str, n: usize) -> String {
     if s.len() <= n {
         return s.to_string();
     }
-    s[s.len() - n..].to_string()
+    let mut start = s.len() - n;
+    while start < s.len() && !s.is_char_boundary(start) {
+        start += 1;
+    }
+    s[start..].to_string()
 }
 
 fn hex_lower(bytes: &[u8]) -> String {

@@ -265,7 +265,11 @@ mod imp {
 
     pub fn install_caption(window: &Window) {
         let Some(hwnd) = hwnd(window) else { return };
-        captions().lock().unwrap().entry(hwnd as isize).or_default();
+        captions()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(hwnd as isize)
+            .or_default();
         unsafe {
             winapi::um::commctrl::SetWindowSubclass(hwnd, Some(caption_proc), SUBCLASS_ID, 0);
         }
@@ -273,13 +277,23 @@ mod imp {
 
     pub fn forget(window: &Window) {
         if let Some(hwnd) = hwnd(window) {
-            captions().lock().unwrap().remove(&(hwnd as isize));
+            unsafe {
+                winapi::um::commctrl::RemoveWindowSubclass(hwnd, Some(caption_proc), SUBCLASS_ID);
+            }
+            captions()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(hwnd as isize));
         }
     }
 
     pub fn set_maximise_button(window: &Window, rect: Option<ButtonRect>) {
         if let Some(hwnd) = hwnd(window) {
-            if let Some(caption) = captions().lock().unwrap().get_mut(&(hwnd as isize)) {
+            if let Some(caption) = captions()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get_mut(&(hwnd as isize))
+            {
                 caption.maximise = rect;
             }
         }
@@ -290,7 +304,7 @@ mod imp {
             .and_then(|hwnd| {
                 captions()
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get(&(hwnd as isize))
                     .map(|caption| caption.hovered)
             })
@@ -302,7 +316,7 @@ mod imp {
             .and_then(|hwnd| {
                 captions()
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get(&(hwnd as isize))
                     .map(|caption| caption.pressed)
             })
@@ -314,7 +328,7 @@ mod imp {
             .and_then(|hwnd| {
                 captions()
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&(hwnd as isize))
                     .map(|caption| std::mem::take(&mut caption.clicked))
             })
@@ -326,7 +340,7 @@ mod imp {
             .and_then(|hwnd| {
                 captions()
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&(hwnd as isize))
                     .map(|caption| std::mem::take(&mut caption.recovered_ime_commits))
             })
@@ -444,8 +458,28 @@ mod imp {
         _id: usize,
         _data: usize,
     ) -> LRESULT {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            caption_proc_inner(hwnd, message, wparam, lparam)
+        }))
+        .unwrap_or_else(|_| winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam))
+    }
+
+    unsafe fn caption_proc_inner(
+        hwnd: HWND,
+        message: UINT,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         let key = hwnd as isize;
         match message {
+            winuser::WM_NCDESTROY => {
+                winapi::um::commctrl::RemoveWindowSubclass(hwnd, Some(caption_proc), SUBCLASS_ID);
+                captions()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&key);
+                winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam)
+            }
             winuser::WM_GETMINMAXINFO => {
                 let result = winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam);
                 if lparam != 0 {
@@ -490,7 +524,7 @@ mod imp {
                 winuser::ScreenToClient(hwnd, &mut point);
                 let over = captions()
                     .lock()
-                    .unwrap()
+                    .unwrap_or_else(|e| e.into_inner())
                     .get(&key)
                     .and_then(|caption| caption.maximise)
                     .is_some_and(|rect| rect.contains(point.x, point.y));
@@ -502,7 +536,7 @@ mod imp {
             winuser::WM_NCMOUSEMOVE => {
                 let over = wparam == winuser::HTMAXBUTTON as WPARAM;
                 let changed = {
-                    let mut map = captions().lock().unwrap();
+                    let mut map = captions().lock().unwrap_or_else(|e| e.into_inner());
                     let caption = map.entry(key).or_default();
                     let changed = caption.hovered != over;
                     caption.hovered = over;
@@ -529,7 +563,11 @@ mod imp {
                 winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam)
             }
             winuser::WM_NCMOUSELEAVE => {
-                if let Some(caption) = captions().lock().unwrap().get_mut(&key) {
+                if let Some(caption) = captions()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&key)
+                {
                     caption.hovered = false;
                     caption.pressed = false;
                 }
@@ -541,14 +579,22 @@ mod imp {
             winuser::WM_NCLBUTTONDOWN | winuser::WM_NCLBUTTONDBLCLK
                 if wparam == winuser::HTMAXBUTTON as WPARAM =>
             {
-                if let Some(caption) = captions().lock().unwrap().get_mut(&key) {
+                if let Some(caption) = captions()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&key)
+                {
                     caption.pressed = true;
                 }
                 repaint(hwnd);
                 0
             }
             winuser::WM_NCLBUTTONUP if wparam == winuser::HTMAXBUTTON as WPARAM => {
-                if let Some(caption) = captions().lock().unwrap().get_mut(&key) {
+                if let Some(caption) = captions()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&key)
+                {
                     if caption.pressed {
                         caption.clicked = true;
                     }
@@ -558,7 +604,11 @@ mod imp {
                 0
             }
             winuser::WM_IME_STARTCOMPOSITION => {
-                if let Some(caption) = captions().lock().unwrap().get_mut(&key) {
+                if let Some(caption) = captions()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&key)
+                {
                     caption.ime_composing = true;
                     caption.pending_ime_high_surrogate = None;
                 }
@@ -566,7 +616,11 @@ mod imp {
             }
             winuser::WM_IME_ENDCOMPOSITION => {
                 let end_result = read_imm_result_string(hwnd);
-                if let Some(caption) = captions().lock().unwrap().get_mut(&key) {
+                if let Some(caption) = captions()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&key)
+                {
                     caption.ime_composing = false;
                     caption.pending_ime_high_surrogate = None;
                     caption.last_end_commit =
@@ -584,12 +638,12 @@ mod imp {
                 let needs_recovery = (lparam as u32 & GCS_RESULTSTR) != 0
                     && captions()
                         .lock()
-                        .unwrap()
+                        .unwrap_or_else(|e| e.into_inner())
                         .get(&key)
                         .is_some_and(|caption| !caption.ime_composing);
                 if needs_recovery {
                     if let Some(text) = read_imm_result_string(hwnd) {
-                        let mut guard = captions().lock().unwrap();
+                        let mut guard = captions().lock().unwrap_or_else(|e| e.into_inner());
                         if let Some(caption) = guard.get_mut(&key) {
                             let duplicate_of_end = caption.last_end_commit.as_ref().is_some_and(
                                 |(prev, at)| {
@@ -612,7 +666,7 @@ mod imp {
                 // `DefWindowProcW` turns it into an orphan `WM_CHAR` with no
                 // preceding `WM_KEYDOWN`, which `winit` explicitly discards.
                 let unit = (wparam & 0xFFFF) as u16;
-                let mut guard = captions().lock().unwrap();
+                let mut guard = captions().lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(caption) = guard.get_mut(&key) {
                     let decoded = if (0xD800..=0xDBFF).contains(&unit) {
                         caption.pending_ime_high_surrogate = Some(unit);

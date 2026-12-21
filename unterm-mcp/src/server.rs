@@ -7,7 +7,18 @@
 
 use super::handler::{ConnectionContext, McpHandler};
 use anyhow::Result;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -376,12 +387,27 @@ fn handle_client(stream: TcpStream, auth_token: &str, handler: &McpHandler) -> R
         peer_addr: peer.to_string(),
     };
 
-    let reader = BufReader::new(stream.try_clone()?);
+    let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
     let mut authenticated = false;
 
-    for line in reader.lines() {
-        let line = line?;
+    const MAX_RPC_LINE_BYTES: usize = 8 * 1024 * 1024;
+    loop {
+        let mut line = String::new();
+        let mut limited = (&mut reader).take((MAX_RPC_LINE_BYTES + 1) as u64);
+        let n = limited.read_line(&mut line)?;
+        if n == 0 {
+            break;
+        }
+        if line.len() > MAX_RPC_LINE_BYTES {
+            let error_resp = make_error_response(
+                serde_json::Value::Null,
+                -32600,
+                "Request line exceeds 8 MiB limit",
+            );
+            let _ = write_response(&mut writer, &error_resp);
+            break;
+        }
         if line.trim().is_empty() {
             continue;
         }
@@ -409,11 +435,11 @@ fn handle_client(stream: TcpStream, auth_token: &str, handler: &McpHandler) -> R
             .cloned()
             .unwrap_or(serde_json::json!({}));
 
-        // Auth check
+        // Auth check (constant-time comparison)
         if !authenticated {
             if method == "auth.login" {
                 let client_token = params.get("token").and_then(|t| t.as_str()).unwrap_or("");
-                if client_token == auth_token {
+                if constant_time_eq(client_token.as_bytes(), auth_token.as_bytes()) {
                     authenticated = true;
                     if let Some(client) = params
                         .get("client")

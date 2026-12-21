@@ -1,30 +1,31 @@
 ﻿pub(super) fn decode_pty_chunk(pending: &mut Vec<u8>, bytes: &[u8]) -> Option<String> {
     pending.extend_from_slice(bytes);
-    match std::str::from_utf8(pending.as_slice()) {
-        Ok(text) => {
-            let text = text.to_string();
-            pending.clear();
-            if text.is_empty() {
-                None
-            } else {
-                Some(text)
+    let mut out = String::new();
+    let mut pos = 0;
+    while pos < pending.len() {
+        match std::str::from_utf8(&pending[pos..]) {
+            Ok(valid) => {
+                out.push_str(valid);
+                pos = pending.len();
             }
-        }
-        Err(err) if err.error_len().is_none() => {
-            let valid_up_to = err.valid_up_to();
-            if valid_up_to == 0 {
-                return None;
+            Err(err) => {
+                let valid_len = err.valid_up_to();
+                if valid_len > 0 {
+                    out.push_str(&String::from_utf8_lossy(&pending[pos..pos + valid_len]));
+                    pos += valid_len;
+                }
+                match err.error_len() {
+                    Some(bad_len) => {
+                        out.push('\u{FFFD}');
+                        pos += bad_len;
+                    }
+                    None => break,
+                }
             }
-            let text = String::from_utf8(pending[..valid_up_to].to_vec()).ok()?;
-            pending.drain(..valid_up_to);
-            Some(text)
-        }
-        Err(_) => {
-            let text = String::from_utf8_lossy(pending.as_slice()).to_string();
-            pending.clear();
-            Some(text)
         }
     }
+    pending.drain(..pos);
+    if out.is_empty() { None } else { Some(out) }
 }
 
 #[derive(Default)]

@@ -17,6 +17,7 @@ dirs-next.workspace = true
 encoding_rs.workspace = true
 ed25519-dalek.workspace = true
 fastrand.workspace = true
+getrandom.workspace = true
 hex.workspace = true
 hmac.workspace = true
 hostname.workspace = true

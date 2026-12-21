@@ -134,6 +134,7 @@ pub fn build_ssh_tunnel_args(
         args.push("-p".to_string());
         args.push(port.to_string());
     }
+    args.push("--".to_string());
     args.push(target.to_string());
     args
 }
@@ -217,10 +218,28 @@ pub fn run(cmd: RemoteCoreCommand, json_out: bool) -> Result<()> {
             let dir = records_dir()?;
             std::fs::create_dir_all(&dir)?;
             let path = dir.join(format!("{name}.json"));
-            std::fs::write(&path, serde_json::to_string_pretty(&record)?)?;
+            let body = serde_json::to_string_pretty(&record)?;
+            let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+            #[cfg(unix)]
+            {
+                use std::io::Write;
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut f = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .mode(0o600)
+                    .open(&tmp)?;
+                f.write_all(body.as_bytes())?;
+            }
+            #[cfg(not(unix))]
+            std::fs::write(&tmp, &body)?;
+            std::fs::rename(&tmp, &path)?;
 
+            let mut redacted = record.clone();
+            redacted.token = "***".to_string();
             if json_out {
-                println!("{}", serde_json::to_string_pretty(&record)?);
+                println!("{}", serde_json::to_string_pretty(&redacted)?);
             } else {
                 println!(
                     "Attached remote Core '{}' -> {} (ssh pid {})",
@@ -246,7 +265,14 @@ pub fn run(cmd: RemoteCoreCommand, json_out: bool) -> Result<()> {
             }
             records.sort_by(|a, b| a.name.cmp(&b.name));
             if json_out {
-                println!("{}", serde_json::to_string_pretty(&records)?);
+                let redacted: Vec<RemoteCoreRecord> = records
+                    .into_iter()
+                    .map(|mut r| {
+                        r.token = "***".to_string();
+                        r
+                    })
+                    .collect();
+                println!("{}", serde_json::to_string_pretty(&redacted)?);
             } else if records.is_empty() {
                 println!("No active Remote Core SSH tunnels.");
             } else {

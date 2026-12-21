@@ -28,7 +28,10 @@ extern "C" fn on_source_changed(
     _object: *const c_void,
     _user_info: *const c_void,
 ) {
-    SOURCE_CHANGED.store(true, Ordering::Release);
+    let _ = std::panic::catch_unwind(|| {
+        SOURCE_CHANGED.store(true, Ordering::Release);
+        crate::mcp_host::wake_loop();
+    });
 }
 
 /// Register the observer. Call once, from the main thread, before the event

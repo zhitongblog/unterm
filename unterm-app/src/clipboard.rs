@@ -1,4 +1,24 @@
 //! Clipboard work that must never hold the winit event thread.
+//!
+//! Uses a single persistent worker thread so platform clipboard handles stay
+//! alive on Linux X11/Wayland (where dropping the owner clears the selection).
+
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+fn worker_tx() -> &'static std::sync::mpsc::Sender<Job> {
+    static TX: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        let _ = std::thread::Builder::new()
+            .name("unterm-clipboard".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            });
+        tx
+    })
+}
 
 /// Run one platform clipboard operation away from the UI and return its result
 /// through the app's channel.
@@ -7,10 +27,13 @@ where
     T: Send + 'static,
     F: FnOnce() -> T + Send + 'static,
 {
-    std::thread::spawn(move || {
+    let job: Job = Box::new(move || {
         let _ = tx.send(operation());
         crate::mcp_host::wake_loop();
     });
+    if worker_tx().send(job).is_err() {
+        log::warn!("clipboard worker channel closed");
+    }
 }
 
 #[cfg(test)]

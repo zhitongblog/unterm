@@ -15,6 +15,7 @@ use unterm_services::updater::Outcome;
 static NOTICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static INSTALLING: AtomicBool = AtomicBool::new(false);
 static ANNOUNCED: Mutex<Option<String>> = Mutex::new(None);
+static AVAILABLE_CACHE: Mutex<Option<(std::time::Instant, Option<String>)>> = Mutex::new(None);
 
 fn say(text: String) {
     if let Ok(mut notices) = NOTICES.lock() {
@@ -28,16 +29,37 @@ pub fn notify(text: String) {
 }
 
 /// The newer release the background check found, if it found one.
+/// Cached for 15 seconds so per-frame status bar reads stay off disk.
 pub fn available() -> Option<String> {
     if !unterm_protocol::self_updating() {
         return None;
     }
-    let state = unterm_settings::update_check::read_state();
-    if !state.get("upgrade_available").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return None;
+    const TTL: std::time::Duration = std::time::Duration::from_secs(15);
+    if let Ok(cache) = AVAILABLE_CACHE.lock() {
+        if let Some((checked_at, cached)) = cache.as_ref() {
+            if checked_at.elapsed() < TTL {
+                return cached.clone();
+            }
+        }
     }
-    let tag = state.get("latest_tag")?.as_str()?.to_string();
-    unterm_services::updater::is_newer(&tag, unterm_protocol::PRODUCT_VERSION).then_some(tag)
+    let state = unterm_settings::update_check::read_state();
+    let tag = if state
+        .get("upgrade_available")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        state
+            .get("latest_tag")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .filter(|t| unterm_services::updater::is_newer(t, unterm_protocol::PRODUCT_VERSION))
+    } else {
+        None
+    };
+    if let Ok(mut cache) = AVAILABLE_CACHE.lock() {
+        *cache = Some((std::time::Instant::now(), tag.clone()));
+    }
+    tag
 }
 
 /// What the window should say now: the install's progress and outcome, and
