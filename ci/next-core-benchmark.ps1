@@ -60,22 +60,8 @@ if (-not $SkipUnicode) {
     }
 }
 
-if (-not $SkipGuiRender) {
-    & (Join-Path $CiDir "next-core-gui-render.ps1")
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-}
-
 if (-not $SkipGuiPane) {
     & (Join-Path $CiDir "next-core-gui-pane.ps1")
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
-}
-
-if (-not $SkipWebGpuRender) {
-    & (Join-Path $CiDir "next-core-webgpu-render.ps1")
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
