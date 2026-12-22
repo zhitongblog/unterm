@@ -154,7 +154,9 @@ if [ "$os" = "darwin" ]; then
   run "hdiutil detach '$mountpoint' >/dev/null"
 
   ok "installed to /Applications/Unterm.app"
-  say "launch with: open /Applications/Unterm.app"
+  say "wiring unterm-cli PATH, Agent Skills, and MCP servers..."
+  run "'/Applications/Unterm.app/Contents/MacOS/unterm-cli' setup-ai || true"
+  say "launch with: open /Applications/Unterm.app (or run: unterm-cli default-terminal --enable)"
   exit 0
 fi
 
@@ -190,7 +192,9 @@ if [ "$os" = "linux" ]; then
       run "apt install -y '$tmp/$asset'"
     fi
     ok "installed via apt"
-    say "launch with: unterm"
+    say "wiring unterm-cli PATH, Agent Skills, and MCP servers..."
+    run "unterm-cli setup-ai || true"
+    say "launch with: unterm (or run: unterm-cli default-terminal --enable)"
     exit 0
   fi
 

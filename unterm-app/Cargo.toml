@@ -41,6 +41,7 @@ termwiz.workspace = true
 portable-pty.workspace = true
 image.workspace = true
 base64.workspace = true
+getrandom.workspace = true
 serde_json.workspace = true
 unterm-engine = { path = "../unterm-engine" }
 unterm-core = { path = "../unterm-core" }
@@ -72,7 +73,7 @@ gtk = "0.18"
 # Asking DWM to round the window's corners: a frameless window is not
 # rounded by default, and square corners next to every other Windows 11
 # window read as a window that did not finish loading.
-winapi = { workspace = true, features = ["dwmapi", "windef", "minwindef", "winerror", "consoleapi", "wincon", "processenv", "winbase", "commctrl", "winuser", "uxtheme", "dcomp", "shellapi", "processthreadsapi", "securitybaseapi", "handleapi", "winnt", "unknwnbase", "dxgi", "combaseapi", "objbase", "winreg", "tlhelp32"] }
+winapi = { workspace = true, features = ["dwmapi", "windef", "minwindef", "winerror", "consoleapi", "wincon", "processenv", "winbase", "commctrl", "winuser", "uxtheme", "dcomp", "shellapi", "processthreadsapi", "securitybaseapi", "handleapi", "winnt", "unknwnbase", "dxgi", "combaseapi", "objbase", "winreg", "tlhelp32", "namedpipeapi", "fileapi", "synchapi", "guiddef"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = { workspace = true }

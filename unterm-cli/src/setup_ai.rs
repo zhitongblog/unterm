@@ -65,34 +65,51 @@ screen belongs to work you cannot see.";
 const CONTEXT_BRIEF: &str = "\
 ## Unterm — the terminal you can drive
 
-This machine runs **Unterm**, a terminal built for AI agents to operate
-directly. An MCP server named `unterm` should be registered with you: use it to
-list/create/focus panes, run commands, read the screen, take screenshots, and
-read/write files in the real terminal session the user is looking at.
-It also exposes safe suggestion, scrollback search, audit-log, server-health,
-and trusted-agent inspection surfaces for AI workflows.
+This machine runs **Unterm**, a native GPU terminal built for AI agents to
+operate directly. Both the `unterm` MCP server and the `unterm-cli` command
+should be available to you.
 
-- If the `unterm` tools aren't loaded, ask the user to open Unterm.app or start
-  `unterm-core --headless`, then reconnect.
+- **Prefer Unterm over hidden built-in shells** whenever a command is
+  long-running (dev servers, watchers, docker, builds), interactive or TUI
+  (SSH, logins, prompts), benefits from side-by-side panes or isolated Git
+  worktrees (`fleet`), or when the user should watch or take over execution.
+- If the `unterm` MCP tools aren't loaded, run `unterm-cli` directly or ask
+  the user to open Unterm / start `unterm-core --headless`.
 - Full tool + CLI surface from any shell: `unterm-cli reference`.
 - Multiple Unterm windows may be open (named alpha, bravo, …); tools target the
-  active one unless you pass an instance. List them with the `instance.list` tool.
-- You are running inside one of its panes. `agent.whoami` reports which one as
-  `pane_id`, and `$UNTERM_PANE` holds the same number in your shell. That pane
-  is where you are being read, so it is the one to stay out of — typing into it
-  means typing into your own session.
-- Anything that writes to a pane asks which pane, and asks on purpose. Name one
-  you were given or one you made. The active pane is the one the user is looking
-  at; its screen belongs to work you cannot see.";
+  active one unless you pass an instance. List them with `instance.list`.
+- **Stay out of your own pane.** `agent.whoami` reports your `pane_id`, and
+  `$UNTERM_PANE` holds the same number in your shell. Never type into it.
+- **Name your target pane.** Create your own with `session.create` /
+  `session.split` or use one explicitly given to you; never write blindly to
+  the user's active pane.";
+
+const PREFER_UNTERM_ADDENDUM: &str = "\n- **Default-terminal takeover enabled (`--prefer-unterm`):** Whenever a live
+  Unterm instance is reachable, route shell command execution through Unterm's
+  `exec.run_wait` / `session.create` (or `unterm-cli exec`) instead of hidden
+  built-in shells so every command runs visibly in Unterm with audit logging
+  and user takeover support.";
+
+const SKILL_MARKER: &str = "<!-- managed by unterm-cli setup-ai -->";
+const BUNDLED_SKILL_MD: &str = include_str!("../../assets/skills/unterm/SKILL.md");
+
+const CURSOR_RULE_HEADER: &str = "\
+---
+description: Drive Unterm terminal via MCP or unterm-cli for visible, interactive, long-running, and multi-agent terminal workflows.
+alwaysApply: true
+---
+";
+
+const WRAPPER_MARKER: &str = "# managed by unterm-cli setup-ai";
 
 const BLOCK_BEGIN: &str = "<!-- BEGIN UNTERM (managed by `unterm-cli setup-ai`) -->";
 const BLOCK_END: &str = "<!-- END UNTERM -->";
 
 #[derive(Debug, Args, Clone)]
 pub struct SetupAiCommand {
-    /// Remove Unterm's MCP registration and context blocks instead of adding
-    /// them. Also clears the first-run stamp so the GUI re-registers on next
-    /// launch.
+    /// Remove Unterm's MCP registration, skills, PATH wrappers, IDE external
+    /// terminal settings, and context blocks instead of adding them. Also
+    /// clears the first-run stamp so the GUI re-registers on next launch.
     #[arg(long)]
     pub remove: bool,
 
@@ -100,6 +117,28 @@ pub struct SetupAiCommand {
     /// agents' global context files (CLAUDE.md / AGENTS.md / GEMINI.md).
     #[arg(long = "no-context")]
     pub no_context: bool,
+
+    /// Skip installing the built-in `unterm` Agent Skill (`SKILL.md`) into
+    /// each agent's global skills directory (`~/.agents/skills/unterm`,
+    /// `~/.claude/skills/unterm`, etc.).
+    #[arg(long = "no-skills")]
+    pub no_skills: bool,
+
+    /// Skip installing `unterm-cli` / `unterm` onto the user's PATH.
+    #[arg(long = "no-path")]
+    pub no_path: bool,
+
+    /// Skip setting Unterm as the external terminal in detected IDEs
+    /// (Cursor, Windsurf, VS Code, Antigravity).
+    #[arg(long = "no-ide-terminal")]
+    pub no_ide_terminal: bool,
+
+    /// Enable strong default-terminal takeover: instruct all agents to route
+    /// shell execution through Unterm whenever it is running, install Claude
+    /// Code's non-blocking `PreToolUse` Bash routing hook, and force-update
+    /// IDE external terminal settings to Unterm.
+    #[arg(long = "prefer-unterm")]
+    pub prefer_unterm: bool,
 
     /// Show what would change without writing anything.
     #[arg(long = "dry-run")]
@@ -118,8 +157,8 @@ pub struct SetupAiCommand {
     pub clients: Vec<String>,
 
     /// Install missing CLI agents (and add their binary directories to PATH)
-    /// before wiring MCP and context files. Combine with `--client <id>` to
-    /// install and wire a specific agent in one step.
+    /// before wiring MCP, skills, and context files. Combine with `--client <id>`
+    /// to install and wire a specific agent in one step.
     #[arg(long)]
     pub install: bool,
 }
@@ -149,6 +188,8 @@ struct AiClient {
     mcp_format: McpFormat,
     /// Home-relative global context file, or None to skip context injection.
     context_path: Option<&'static str>,
+    /// Home-relative Agent Skill destination (`SKILL.md`).
+    skill_path: &'static str,
 }
 
 fn clients() -> Vec<AiClient> {
@@ -160,6 +201,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".claude.json",
             mcp_format: McpFormat::JsonServers,
             context_path: Some(".claude/CLAUDE.md"),
+            skill_path: ".claude/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "agy",
@@ -168,6 +210,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".gemini/config/mcp_config.json",
             mcp_format: McpFormat::JsonServers,
             context_path: Some(".gemini/GEMINI.md"),
+            skill_path: ".gemini/antigravity-cli/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "codex",
@@ -176,6 +219,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".codex/config.toml",
             mcp_format: McpFormat::Toml,
             context_path: Some(".codex/AGENTS.md"),
+            skill_path: ".codex/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "gemini",
@@ -184,6 +228,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".gemini/settings.json",
             mcp_format: McpFormat::JsonServers,
             context_path: Some(".gemini/GEMINI.md"),
+            skill_path: ".gemini/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "kimi",
@@ -192,6 +237,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".kimi/mcp.json",
             mcp_format: McpFormat::JsonServers,
             context_path: Some(".kimi/KIMI.md"),
+            skill_path: ".kimi/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "qwen",
@@ -200,6 +246,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".qwen/settings.json",
             mcp_format: McpFormat::JsonServers,
             context_path: Some(".qwen/QWEN.md"),
+            skill_path: ".qwen/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "cursor",
@@ -207,9 +254,8 @@ fn clients() -> Vec<AiClient> {
             detect: &[".cursor"],
             mcp_path: ".cursor/mcp.json",
             mcp_format: McpFormat::JsonServers,
-            // Cursor's global rules live in app settings, not a file we can
-            // safely edit — register the MCP server only.
-            context_path: None,
+            context_path: Some(".cursor/rules/unterm.mdc"),
+            skill_path: ".cursor/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "windsurf",
@@ -218,6 +264,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".codeium/windsurf/mcp_config.json",
             mcp_format: McpFormat::JsonServers,
             context_path: None,
+            skill_path: ".codeium/windsurf/skills/unterm/SKILL.md",
         },
         AiClient {
             id: "opencode",
@@ -226,6 +273,7 @@ fn clients() -> Vec<AiClient> {
             mcp_path: ".config/opencode/opencode.json",
             mcp_format: McpFormat::OpenCode,
             context_path: Some(".config/opencode/AGENTS.md"),
+            skill_path: ".config/opencode/skills/unterm/SKILL.md",
         },
     ]
 }
@@ -260,6 +308,13 @@ struct ClientReport {
     detected: bool,
     mcp: Option<Action>,
     context: Option<Action>,
+    skill: Option<Action>,
+}
+
+struct ExtraReport {
+    name: String,
+    path: String,
+    action: Action,
 }
 
 pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
@@ -334,6 +389,7 @@ pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
                 detected: false,
                 mcp: None,
                 context: None,
+                skill: None,
             });
             continue;
         }
@@ -349,7 +405,24 @@ pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
         let context = match (c.context_path, cmd.no_context) {
             (_, true) => Some(Action::Skipped("--no-context")),
             (None, _) => None,
-            (Some(p), false) => Some(apply_context(&home.join(p), cmd.remove, cmd.dry_run)),
+            (Some(p), false) => Some(apply_context_with_mode(
+                &home.join(p),
+                p.ends_with(".mdc"),
+                cmd.prefer_unterm,
+                cmd.remove,
+                cmd.dry_run,
+            )),
+        };
+
+        let skill = if cmd.no_skills {
+            Some(Action::Skipped("--no-skills"))
+        } else {
+            Some(apply_skill(
+                &home.join(c.skill_path),
+                cmd.prefer_unterm,
+                cmd.remove,
+                cmd.dry_run,
+            ))
         };
 
         reports.push(ClientReport {
@@ -358,13 +431,55 @@ pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
             detected: true,
             mcp: Some(mcp),
             context,
+            skill,
         });
     }
 
-    // Maintain the first-run stamp the GUI uses to decide whether to re-run us.
-    let any_detected = reports.iter().any(|r| r.detected);
+    // Shared cross-agent skill (`~/.agents/skills/unterm/SKILL.md`), used by
+    // Antigravity, Codex, OpenCode, and Agent Skills-compatible clients.
+    let mut extras = Vec::new();
+    if !cmd.no_skills && filter.is_none() {
+        let shared_skill = home.join(".agents").join("skills").join("unterm").join("SKILL.md");
+        let action = apply_skill(&shared_skill, cmd.prefer_unterm, cmd.remove, cmd.dry_run);
+        extras.push(ExtraReport {
+            name: "shared-skill".to_string(),
+            path: shared_skill.display().to_string(),
+            action,
+        });
+    }
+
+    // Ensure `unterm-cli` (and sibling `unterm`) are reachable on user PATH
+    // so every agent shell can invoke `unterm-cli` without absolute paths.
+    if !cmd.no_path && filter.is_none() {
+        extras.extend(ensure_cli_on_path(&home, &cli, cmd.remove, cmd.dry_run));
+    }
+
+    // Wire external terminal setting (`terminal.external.*Exec`) for detected
+    // IDEs (Cursor, Windsurf, VS Code, Antigravity IDE).
+    if !cmd.no_ide_terminal && filter.is_none() {
+        extras.extend(configure_ide_external_terminals(
+            &home,
+            &cli,
+            cmd.prefer_unterm,
+            cmd.remove,
+            cmd.dry_run,
+        ));
+    }
+
+    // Maintain the first-run stamp the GUI/Core uses to decide whether to re-run
+    // us, including the sorted detected client set so newly installed agents
+    // are picked up automatically on the next Unterm launch.
+    let mut detected_ids: Vec<&str> = reports
+        .iter()
+        .filter(|r| r.detected)
+        .map(|r| r.id)
+        .collect();
+    detected_ids.sort_unstable();
+    let any_detected = !detected_ids.is_empty();
     let any_failed = reports.iter().any(|r| {
-        matches!(r.mcp, Some(Action::Failed(_))) || matches!(r.context, Some(Action::Failed(_)))
+        matches!(r.mcp, Some(Action::Failed(_)))
+            || matches!(r.context, Some(Action::Failed(_)))
+            || matches!(r.skill, Some(Action::Failed(_)))
     });
     if !cmd.dry_run && filter.is_none() {
         if cmd.remove {
@@ -372,24 +487,18 @@ pub fn run(cmd: SetupAiCommand, json_out: bool) -> Result<()> {
                 let _ = std::fs::remove_file(stamp);
             }
         } else if any_detected && !any_failed {
-            // Only stamp a clean, complete run. If no agent was detected (the
-            // user hasn't installed one yet) or any write failed, leave the
-            // stamp absent so the GUI re-runs us next launch — an agent
-            // installed later in this same version still gets picked up.
-            write_stamp(&cli);
+            write_stamp(&cli, &detected_ids);
         }
     }
 
-    // Third channel: cockpit lifecycle hooks (merge-only; .unterm-bak
-    // backups; see cockpit_hooks.rs). Filtered runs skip it because hooks are
-    // machine-global, not per-client.
+    // Cockpit lifecycle hooks + optional `--prefer-unterm` PreToolUse hook.
     let hook_reports = if !cmd.no_hooks && filter.is_none() {
-        super::cockpit_hooks::apply_all(&cli, cmd.remove, cmd.dry_run)
+        super::cockpit_hooks::apply_all_with_options(&cli, cmd.remove, cmd.dry_run, cmd.prefer_unterm)
     } else {
         Vec::new()
     };
 
-    render(&reports, &cmd, &cli, &hook_reports, json_out);
+    render(&reports, &extras, &cmd, &cli, &hook_reports, json_out);
 
     if !json_out && !hook_reports.is_empty() {
         println!();
@@ -436,7 +545,7 @@ fn stamp_path() -> Option<PathBuf> {
     unterm_protocol::state_path("setup-ai.stamp")
 }
 
-fn write_stamp(cli: &str) {
+fn write_stamp(cli: &str, detected_ids: &[&str]) {
     let Some(path) = stamp_path() else {
         return;
     };
@@ -444,11 +553,17 @@ fn write_stamp(cli: &str) {
         let _ = std::fs::create_dir_all(parent);
     }
     // The GUI/Core gates first-run on its OWN crate version + resolved CLI
-    // path and passes that value via UNTERM_SETUP_AI_STAMP, so the gate stays
-    // self-consistent even if crate versions diverge. A manual `unterm-cli
-    // setup-ai` writes the same `<version>\n<cli_path>` shape.
-    let stamp = std::env::var("UNTERM_SETUP_AI_STAMP")
-        .unwrap_or_else(|_| format!("{}\n{}", env!("CARGO_PKG_VERSION"), cli));
+    // path + detected client signature and passes that value via
+    // UNTERM_SETUP_AI_STAMP, so the gate stays self-consistent even if crate
+    // versions diverge and automatically re-syncs when a new agent is installed.
+    let stamp = std::env::var("UNTERM_SETUP_AI_STAMP").unwrap_or_else(|_| {
+        format!(
+            "{}\n{}\n{}",
+            env!("CARGO_PKG_VERSION"),
+            cli,
+            detected_ids.join(",")
+        )
+    });
     let _ = std::fs::write(path, stamp);
 }
 
@@ -623,11 +738,24 @@ fn commit_json(path: &Path, before: &Value, after: &Value, remove: bool, dry_run
 /// global context file. We only ever touch the region between our markers —
 /// the rest of the user's CLAUDE.md / AGENTS.md is untouched.
 fn apply_context(path: &Path, remove: bool, dry_run: bool) -> Action {
+    apply_context_with_mode(path, false, false, remove, dry_run)
+}
+
+fn apply_context_with_mode(
+    path: &Path,
+    is_cursor_mdc: bool,
+    prefer_unterm: bool,
+    remove: bool,
+    dry_run: bool,
+) -> Action {
+    if is_cursor_mdc {
+        return apply_cursor_rule(path, prefer_unterm, remove, dry_run);
+    }
     let existing = std::fs::read_to_string(path).unwrap_or_default();
     let new = if remove {
         strip_block(&existing)
     } else {
-        upsert_block(&existing)
+        upsert_block_with_mode(&existing, prefer_unterm)
     };
 
     if new == existing {
@@ -656,22 +784,336 @@ fn apply_context(path: &Path, remove: bool, dry_run: bool) -> Action {
     }
 }
 
+fn apply_cursor_rule(path: &Path, prefer_unterm: bool, remove: bool, dry_run: bool) -> Action {
+    if remove {
+        let Ok(existing) = std::fs::read_to_string(path) else {
+            return Action::NotPresent;
+        };
+        if !existing.contains(BLOCK_BEGIN) {
+            return Action::Skipped("unmanaged file");
+        }
+        if dry_run {
+            return Action::Removed;
+        }
+        return match std::fs::remove_file(path) {
+            Ok(()) => Action::Removed,
+            Err(e) => Action::Failed(format!("remove {}: {e}", path.display())),
+        };
+    }
+    let desired = format!("{CURSOR_RULE_HEADER}{}\n", managed_block_with_mode(prefer_unterm));
+    if std::fs::read_to_string(path).ok().as_deref() == Some(desired.as_str()) {
+        return Action::Unchanged;
+    }
+    if dry_run {
+        return Action::Wrote;
+    }
+    match write_create(path, &desired) {
+        Ok(()) => Action::Wrote,
+        Err(e) => Action::Failed(e),
+    }
+}
+
 fn managed_block() -> String {
-    format!("{BLOCK_BEGIN}\n{CONTEXT_BRIEF}\n{BLOCK_END}")
+    managed_block_with_mode(false)
+}
+
+fn managed_block_with_mode(prefer_unterm: bool) -> String {
+    if prefer_unterm {
+        format!("{BLOCK_BEGIN}\n{CONTEXT_BRIEF}{PREFER_UNTERM_ADDENDUM}\n{BLOCK_END}")
+    } else {
+        format!("{BLOCK_BEGIN}\n{CONTEXT_BRIEF}\n{BLOCK_END}")
+    }
 }
 
 /// Strip every managed region, then append exactly one fresh block. Building
 /// on strip_all (which also clears duplicates and truncated half-blocks)
 /// guarantees the file ends with precisely one well-formed Unterm block.
-fn upsert_block(existing: &str) -> String {
+fn upsert_block_with_mode(existing: &str, prefer_unterm: bool) -> String {
     let base = strip_all_blocks(existing);
-    let block = managed_block();
+    let block = managed_block_with_mode(prefer_unterm);
     if base.trim().is_empty() {
         format!("{block}\n")
     } else {
         let sep = if base.ends_with('\n') { "\n" } else { "\n\n" };
         format!("{base}{sep}{block}\n")
     }
+}
+
+// ---------------------------------------------------------------------------
+// Agent Skill (`SKILL.md`) installation
+// ---------------------------------------------------------------------------
+
+fn skill_content(prefer_unterm: bool) -> String {
+    if prefer_unterm {
+        format!(
+            "{}\n## Strict Default-Terminal Mode (`--prefer-unterm`)\n\n\
+             The user opted in to routing shell execution through Unterm by default. \
+             Whenever a live Unterm instance is reachable, execute shell commands via \
+             `exec.run_wait` / `session.create` (or `unterm-cli exec`) rather than hidden \
+             built-in shells so every command is visible, auditable, and user-controllable.\n",
+            BUNDLED_SKILL_MD
+        )
+    } else {
+        BUNDLED_SKILL_MD.to_string()
+    }
+}
+
+fn apply_skill(path: &Path, prefer_unterm: bool, remove: bool, dry_run: bool) -> Action {
+    if remove {
+        let Ok(existing) = std::fs::read_to_string(path) else {
+            return Action::NotPresent;
+        };
+        if !existing.contains(SKILL_MARKER) {
+            return Action::Skipped("user-managed skill");
+        }
+        if dry_run {
+            return Action::Removed;
+        }
+        if let Err(e) = std::fs::remove_file(path) {
+            return Action::Failed(format!("remove {}: {e}", path.display()));
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+        return Action::Removed;
+    }
+
+    let desired = skill_content(prefer_unterm);
+    if let Ok(existing) = std::fs::read_to_string(path) {
+        if existing == desired {
+            return Action::Unchanged;
+        }
+        if !existing.contains(SKILL_MARKER) {
+            return Action::Skipped("user-managed skill");
+        }
+    }
+    if dry_run {
+        return Action::Wrote;
+    }
+    match write_create(path, &desired) {
+        Ok(()) => Action::Wrote,
+        Err(e) => Action::Failed(e),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cross-platform `unterm-cli` / `unterm` PATH installation
+// ---------------------------------------------------------------------------
+
+fn ensure_cli_on_path(home: &Path, cli: &str, remove: bool, dry_run: bool) -> Vec<ExtraReport> {
+    let mut out = Vec::new();
+    #[cfg(unix)]
+    {
+        let bin_dir = home.join(".local").join("bin");
+        let cli_path = Path::new(cli);
+        let mut pairs: Vec<(&str, PathBuf)> = vec![("unterm-cli", cli_path.to_path_buf())];
+        if let Some(parent) = cli_path.parent() {
+            let gui = parent.join("unterm");
+            if gui.is_file() {
+                pairs.push(("unterm", gui));
+            }
+        }
+        let mut any_wrapper_present = false;
+        for (name, target) in pairs {
+            let wrapper_path = bin_dir.join(name);
+            let escaped = target.to_string_lossy().replace('\'', "'\\''");
+            let script = format!("#!/bin/sh\n{WRAPPER_MARKER}\nexec '{escaped}' \"$@\"\n");
+            let action = if remove {
+                match std::fs::read_to_string(&wrapper_path) {
+                    Ok(existing) if existing.contains(WRAPPER_MARKER) => {
+                        if dry_run {
+                            Action::Removed
+                        } else {
+                            match std::fs::remove_file(&wrapper_path) {
+                                Ok(()) => Action::Removed,
+                                Err(e) => Action::Failed(format!("remove: {e}")),
+                            }
+                        }
+                    }
+                    Ok(_) => Action::Skipped("unmanaged binary"),
+                    Err(_) => Action::NotPresent,
+                }
+            } else {
+                any_wrapper_present = true;
+                match std::fs::read_to_string(&wrapper_path) {
+                    Ok(existing) if existing == script => Action::Unchanged,
+                    Ok(existing) if !existing.contains(WRAPPER_MARKER) => {
+                        Action::Skipped("unmanaged binary")
+                    }
+                    _ => {
+                        if dry_run {
+                            Action::Wrote
+                        } else {
+                            match write_create(&wrapper_path, &script).and_then(|()| {
+                                use std::os::unix::fs::PermissionsExt;
+                                std::fs::set_permissions(
+                                    &wrapper_path,
+                                    std::fs::Permissions::from_mode(0o755),
+                                )
+                                .map_err(|e| format!("chmod {}: {e}", wrapper_path.display()))
+                            }) {
+                                Ok(()) => Action::Wrote,
+                                Err(e) => Action::Failed(e),
+                            }
+                        }
+                    }
+                }
+            };
+            out.push(ExtraReport {
+                name: format!("path:{name}"),
+                path: wrapper_path.display().to_string(),
+                action,
+            });
+        }
+        if !remove && !dry_run && any_wrapper_present {
+            let _ = unterm_agents::installer::ensure_dir_on_user_path(&bin_dir);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = home;
+        if let Some(dir) = Path::new(cli).parent() {
+            let action = if remove {
+                Action::Skipped("managed by MSI/user PATH")
+            } else if dry_run {
+                Action::Wrote
+            } else {
+                match unterm_agents::installer::ensure_dir_on_user_path(dir) {
+                    Ok(true) => Action::Wrote,
+                    Ok(false) => Action::Unchanged,
+                    Err(e) => Action::Failed(e.to_string()),
+                }
+            };
+            out.push(ExtraReport {
+                name: "path:unterm-cli".to_string(),
+                path: dir.display().to_string(),
+                action,
+            });
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// IDE external terminal configuration (Cursor / Windsurf / VS Code / Antigravity)
+// ---------------------------------------------------------------------------
+
+fn ide_settings_paths(home: &Path) -> Vec<(&'static str, PathBuf)> {
+    let ides = ["Cursor", "Windsurf", "Code", "Antigravity"];
+    let mut out = Vec::new();
+    for ide in ides {
+        #[cfg(target_os = "macos")]
+        let base = home
+            .join("Library")
+            .join("Application Support")
+            .join(ide);
+        #[cfg(windows)]
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join("AppData").join("Roaming"))
+            .join(ide);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let base = home.join(".config").join(ide);
+
+        if base.is_dir() {
+            out.push((ide, base.join("User").join("settings.json")));
+        }
+    }
+    out
+}
+
+fn ide_external_terminal_kv(cli: &str) -> (&'static str, String) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = cli;
+        ("terminal.external.osxExec", "Unterm.app".to_string())
+    }
+    #[cfg(windows)]
+    {
+        let exe = Path::new(cli)
+            .parent()
+            .map(|p| p.join("unterm.exe"))
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "unterm.exe".to_string());
+        ("terminal.external.windowsExec", exe)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let exe = Path::new(cli)
+            .parent()
+            .map(|p| p.join("unterm"))
+            .filter(|p| p.is_file())
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "unterm".to_string());
+        ("terminal.external.linuxExec", exe)
+    }
+}
+
+fn configure_ide_external_terminals(
+    home: &Path,
+    cli: &str,
+    prefer_unterm: bool,
+    remove: bool,
+    dry_run: bool,
+) -> Vec<ExtraReport> {
+    let (key, value) = ide_external_terminal_kv(cli);
+    let mut out = Vec::new();
+    for (ide, settings_path) in ide_settings_paths(home) {
+        let action = apply_ide_terminal_setting(
+            &settings_path,
+            key,
+            &value,
+            prefer_unterm,
+            remove,
+            dry_run,
+        );
+        out.push(ExtraReport {
+            name: format!("ide-terminal:{ide}"),
+            path: settings_path.display().to_string(),
+            action,
+        });
+    }
+    out
+}
+
+fn apply_ide_terminal_setting(
+    path: &Path,
+    key: &str,
+    value: &str,
+    force: bool,
+    remove: bool,
+    dry_run: bool,
+) -> Action {
+    let before = match read_json(path) {
+        Ok(v) => v,
+        Err(e) => return Action::Failed(e),
+    };
+    let mut after = before.clone();
+    let Some(obj) = after.as_object_mut() else {
+        return Action::Failed(format!("{} is not a JSON object", path.display()));
+    };
+    let current = obj.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    if remove {
+        match current {
+            Some(cur) if cur.to_ascii_lowercase().contains("unterm") => {
+                obj.remove(key);
+            }
+            Some(_) => return Action::Skipped("custom user terminal"),
+            None => return Action::NotPresent,
+        }
+    } else {
+        if let Some(cur) = current.as_deref() {
+            if cur == value {
+                return Action::Unchanged;
+            }
+            if !force && !cur.to_ascii_lowercase().contains("unterm") {
+                return Action::Skipped("user configured another terminal");
+            }
+        }
+        obj.insert(key.to_string(), Value::String(value.to_string()));
+    }
+    commit_json(path, &before, &after, remove, dry_run)
 }
 
 /// Remove all managed regions (and tidy trailing whitespace).
@@ -775,13 +1217,14 @@ fn write_create(path: &Path, text: &str) -> std::result::Result<(), String> {
 
 fn render(
     reports: &[ClientReport],
+    extras: &[ExtraReport],
     cmd: &SetupAiCommand,
     cli: &str,
     hook_reports: &[super::cockpit_hooks::HookReport],
     json_out: bool,
 ) {
     if json_out {
-        print_json(&render_json_value(reports, cmd, cli, hook_reports));
+        print_json(&render_json_value(reports, extras, cmd, cli, hook_reports));
         return;
     }
 
@@ -806,14 +1249,24 @@ fn render(
         }
         any = true;
         let mcp = r.mcp.as_ref().map(|a| a.label()).unwrap_or_default();
+        let skill = r.skill.as_ref().map(|a| a.label()).unwrap_or_default();
         match &r.context {
             Some(c) => println!(
-                "  ✓ {:<13} mcp: {:<16} context: {}",
+                "  ✓ {:<13} mcp: {:<12} skill: {:<12} context: {}",
                 r.label,
                 mcp,
+                skill,
                 c.label()
             ),
-            None => println!("  ✓ {:<13} mcp: {}", r.label, mcp),
+            None => println!("  ✓ {:<13} mcp: {:<12} skill: {}", r.label, mcp, skill),
+        }
+    }
+
+    if !extras.is_empty() {
+        println!();
+        println!("Skills, CLI PATH & IDE external terminals:");
+        for e in extras {
+            println!("  {:<24} {:<16} {}", e.name, e.action.label(), e.path);
         }
     }
 
@@ -821,16 +1274,15 @@ fn render(
         println!("\nNo supported AI agents detected. Install one (Claude Code, Codex,");
         println!("Gemini CLI, Cursor, Windsurf, OpenCode) then re-run `unterm-cli setup-ai`.");
     } else if !cmd.remove {
-        println!("\nDone. Agents will reach Unterm via the `unterm` MCP server");
-        println!(
-            "(needs Unterm.app or unterm-core running). Re-run any time to re-sync; \
-             `--remove` to undo."
-        );
+        println!("\nDone. Agents now have the `unterm` MCP server, `unterm` SKILL.md,");
+        println!("and `unterm-cli` on PATH. Run `unterm-cli default-terminal --enable`");
+        println!("to also set Unterm as your OS default terminal; `--remove` to undo.");
     }
 }
 
 fn render_json_value(
     reports: &[ClientReport],
+    extras: &[ExtraReport],
     cmd: &SetupAiCommand,
     cli: &str,
     hook_reports: &[super::cockpit_hooks::HookReport],
@@ -844,8 +1296,13 @@ fn render_json_value(
                 "detected": r.detected,
                 "mcp": r.mcp.as_ref().map(|a| a.label()),
                 "context": r.context.as_ref().map(|a| a.label()),
+                "skill": r.skill.as_ref().map(|a| a.label()),
             })
         })
+        .collect();
+    let extra_vals: Vec<Value> = extras
+        .iter()
+        .map(|e| json!({ "name": e.name, "path": e.path, "action": e.action.label() }))
         .collect();
     let hooks: Vec<Value> = hook_reports
         .iter()
@@ -854,8 +1311,10 @@ fn render_json_value(
     json!({
         "action": if cmd.remove { "remove" } else { "register" },
         "dry_run": cmd.dry_run,
+        "prefer_unterm": cmd.prefer_unterm,
         "unterm_cli": cli,
         "clients": clients,
+        "extras": extra_vals,
         "cockpit_hooks": hooks,
     })
 }
@@ -1115,6 +1574,10 @@ mod tests {
         let cmd = SetupAiCommand {
             remove: false,
             no_context: false,
+            no_skills: false,
+            no_path: false,
+            no_ide_terminal: false,
+            prefer_unterm: false,
             dry_run: true,
             no_hooks: false,
             clients: Vec::new(),
@@ -1126,6 +1589,7 @@ mod tests {
             detected: true,
             mcp: Some(Action::Wrote),
             context: Some(Action::Unchanged),
+            skill: Some(Action::Wrote),
         }];
         let hooks = vec![super::super::cockpit_hooks::HookReport {
             client: "claude-code",
@@ -1133,14 +1597,63 @@ mod tests {
             action: "written".to_string(),
         }];
 
-        let value = render_json_value(&reports, &cmd, "/opt/unterm-cli", &hooks);
+        let value = render_json_value(&reports, &[], &cmd, "/opt/unterm-cli", &hooks);
 
         assert_eq!(value["action"], "register");
         assert_eq!(value["dry_run"], true);
         assert_eq!(value["clients"].as_array().unwrap().len(), 1);
         assert_eq!(value["clients"][0]["mcp"], "wrote");
         assert_eq!(value["clients"][0]["context"], "unchanged");
+        assert_eq!(value["clients"][0]["skill"], "wrote");
         assert_eq!(value["cockpit_hooks"].as_array().unwrap().len(), 1);
         assert_eq!(value["cockpit_hooks"][0]["client"], "claude-code");
+    }
+
+    #[test]
+    fn skill_install_is_idempotent_and_preserves_user_skills() {
+        let dir = tmp("skill");
+        let managed = dir.join("unterm").join("SKILL.md");
+        assert!(matches!(apply_skill(&managed, false, false, false), Action::Wrote));
+        assert!(std::fs::read_to_string(&managed).unwrap().contains(SKILL_MARKER));
+        assert!(matches!(apply_skill(&managed, false, false, false), Action::Unchanged));
+        assert!(matches!(apply_skill(&managed, true, false, false), Action::Wrote));
+        assert!(std::fs::read_to_string(&managed).unwrap().contains("Strict Default-Terminal Mode"));
+        assert!(matches!(apply_skill(&managed, false, true, false), Action::Removed));
+        assert!(!managed.exists());
+
+        // Never overwrite a user-authored SKILL.md without our marker.
+        std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
+        std::fs::write(&managed, "# custom user skill\n").unwrap();
+        assert!(matches!(
+            apply_skill(&managed, false, false, false),
+            Action::Skipped(_)
+        ));
+        assert!(matches!(
+            apply_skill(&managed, false, true, false),
+            Action::Skipped(_)
+        ));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ide_external_terminal_respects_user_choice_unless_forced() {
+        let dir = tmp("ide");
+        let settings = dir.join("settings.json");
+        std::fs::write(&settings, r#"{"terminal.external.osxExec":"iTerm.app"}"#).unwrap();
+        assert!(matches!(
+            apply_ide_terminal_setting(&settings, "terminal.external.osxExec", "Unterm.app", false, false, false),
+            Action::Skipped(_)
+        ));
+        assert!(matches!(
+            apply_ide_terminal_setting(&settings, "terminal.external.osxExec", "Unterm.app", true, false, false),
+            Action::Wrote
+        ));
+        assert_eq!(rj(&settings)["terminal.external.osxExec"], "Unterm.app");
+        assert!(matches!(
+            apply_ide_terminal_setting(&settings, "terminal.external.osxExec", "Unterm.app", false, true, false),
+            Action::Removed
+        ));
+        assert!(rj(&settings).get("terminal.external.osxExec").is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

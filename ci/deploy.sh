@@ -219,6 +219,24 @@ EOF
     install -Dm644 assets/shell-completion/zsh "$debroot/usr/share/zsh/functions/Completion/Unix/_unterm"
     install -Dm644 assets/shell-integration/* -t "$debroot/etc/profile.d"
 
+    cat > "$debroot/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -e
+if command -v update-alternatives >/dev/null 2>&1; then
+  update-alternatives --install /usr/bin/x-terminal-emulator x-terminal-emulator /usr/bin/unterm 60 || true
+fi
+EOF
+    chmod 0755 "$debroot/DEBIAN/postinst"
+
+    cat > "$debroot/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] && command -v update-alternatives >/dev/null 2>&1; then
+  update-alternatives --remove x-terminal-emulator /usr/bin/unterm || true
+fi
+EOF
+    chmod 0755 "$debroot/DEBIAN/prerm"
+
     deps=$(cd pkg && dpkg-shlibdeps -O -e debian/usr/bin/*)
     rm "$debroot/control"  # source-stanza file no longer needed
     echo "$deps" | sed -e 's/shlibs:Depends=/Depends: /' >> "$debroot/DEBIAN/control"

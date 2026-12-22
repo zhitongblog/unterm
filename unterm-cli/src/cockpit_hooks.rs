@@ -46,12 +46,21 @@ fn backup_once(path: &Path) {
 }
 
 pub fn apply_all(cli: &str, remove: bool, dry_run: bool) -> Vec<HookReport> {
+    apply_all_with_options(cli, remove, dry_run, false)
+}
+
+pub fn apply_all_with_options(
+    cli: &str,
+    remove: bool,
+    dry_run: bool,
+    prefer_unterm: bool,
+) -> Vec<HookReport> {
     let Some(home) = dirs_next::home_dir() else {
         return vec![];
     };
     let mut reports = Vec::new();
     if home.join(".claude").exists() || home.join(".claude.json").exists() {
-        reports.push(apply_claude(&home, cli, remove, dry_run));
+        reports.push(apply_claude(&home, cli, remove, dry_run, prefer_unterm));
     }
     if home.join(".gemini/antigravity-cli").exists() || home.join(".gemini/config").exists() {
         reports.push(apply_agy(&home, cli, remove, dry_run));
@@ -76,9 +85,20 @@ fn binary_on_path(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn prefer_unterm_hook_cmd(cli: &str) -> String {
+    let cli = cli.replace('\\', "/");
+    format!("\"{cli}\" agent prefer-unterm-hook")
+}
+
 // --- Claude Code -------------------------------------------------------
 
-fn apply_claude(home: &Path, cli: &str, remove: bool, dry_run: bool) -> HookReport {
+fn apply_claude(
+    home: &Path,
+    cli: &str,
+    remove: bool,
+    dry_run: bool,
+    prefer_unterm: bool,
+) -> HookReport {
     let path = home.join(".claude").join("settings.json");
     let report = |action: String| HookReport {
         client: "claude-code",
@@ -165,6 +185,40 @@ fn apply_claude(home: &Path, cli: &str, remove: bool, dry_run: bool) -> HookRepo
             if !found {
                 list.push(json!({
                     "hooks": [ { "type": "command", "command": cmd, "timeout": 5 } ]
+                }));
+                changed = true;
+            }
+        }
+    }
+    if prefer_unterm || remove {
+        let pcmd = prefer_unterm_hook_cmd(cli);
+        let arr = hooks
+            .as_object_mut()
+            .unwrap()
+            .entry("PreToolUse")
+            .or_insert_with(|| json!([]));
+        if let Some(list) = arr.as_array_mut() {
+            let is_prefer_hook = |v: &Value| {
+                v.pointer("/hooks")
+                    .and_then(|h| h.as_array())
+                    .map(|hs| {
+                        hs.iter().any(|h| {
+                            h.get("command")
+                                .and_then(|c| c.as_str())
+                                .map(|c| c.contains("agent prefer-unterm-hook"))
+                                .unwrap_or(false)
+                        })
+                    })
+                    .unwrap_or(false)
+            };
+            if remove {
+                let before = list.len();
+                list.retain(|v| !is_prefer_hook(v));
+                changed |= list.len() != before;
+            } else if !list.iter().any(is_prefer_hook) {
+                list.push(json!({
+                    "matcher": "Bash",
+                    "hooks": [ { "type": "command", "command": pcmd, "timeout": 3 } ]
                 }));
                 changed = true;
             }
@@ -455,7 +509,7 @@ mod tests {
         )
         .unwrap();
 
-        let r = apply_claude(&home, "unterm-cli", false, false);
+        let r = apply_claude(&home, "unterm-cli", false, false, false);
         assert_eq!(r.action, "written");
         let v: Value = serde_json::from_str(
             &std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(),
@@ -475,11 +529,11 @@ mod tests {
         assert!(cmd.starts_with('"'), "unquoted hook command: {}", cmd);
 
         // Idempotent.
-        let r = apply_claude(&home, "unterm-cli", false, false);
+        let r = apply_claude(&home, "unterm-cli", false, false, false);
         assert_eq!(r.action, "unchanged");
 
         // Remove strips only ours.
-        let r = apply_claude(&home, "unterm-cli", true, false);
+        let r = apply_claude(&home, "unterm-cli", true, false, false);
         assert_eq!(r.action, "written");
         let v: Value = serde_json::from_str(
             &std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(),
@@ -502,7 +556,7 @@ mod tests {
         // Sanity: it must parse as JSON before we feed it in.
         let _: Value = serde_json::from_str(stale).expect("test fixture is valid json");
         std::fs::write(home.join(".claude/settings.json"), stale).unwrap();
-        let r = apply_claude(&home, "unterm-cli", false, false);
+        let r = apply_claude(&home, "unterm-cli", false, false, false);
         assert_eq!(r.action, "written");
         let v: Value = serde_json::from_str(
             &std::fs::read_to_string(home.join(".claude/settings.json")).unwrap(),

@@ -41,8 +41,11 @@ unterm-protocol.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation.workspace = true
+
 [target.'cfg(windows)'.dependencies]
-winapi = { workspace = true, features = ["winuser", "processthreadsapi", "handleapi", "winbase"] }
+winapi = { workspace = true, features = ["winuser", "processthreadsapi", "handleapi", "winbase", "winreg", "consoleapi", "wincon", "processenv", "fileapi", "synchapi", "winnt"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = { workspace = true }

@@ -192,6 +192,9 @@ pub enum AgentSubCommand {
     },
     /// Cockpit: agents that want attention, waiting-first, with locations.
     Inbox,
+    /// Internal Claude Code `PreToolUse` hook installed by `setup-ai --prefer-unterm`.
+    #[command(name = "prefer-unterm-hook", hide = true)]
+    PreferUntermHook,
     /// Cockpit: wire official lifecycle hooks into Claude Code / Codex /
     /// Aider global configs so agent state reporting is exact. Merge-only;
     /// first write leaves a `<file>.unterm-bak` backup.
@@ -289,6 +292,7 @@ pub fn run(cmd: AgentCommand, json_out: bool) -> Result<()> {
             run_cockpit_signal(&event, agent.as_deref(), pane.as_deref(), json_out)
         }
         AgentSubCommand::Inbox => run_cockpit_inbox(json_out),
+        AgentSubCommand::PreferUntermHook => run_prefer_unterm_hook(),
         AgentSubCommand::EnableHooks { remove, dry_run } => {
             let cli = std::env::current_exe()
                 .ok()
@@ -436,6 +440,39 @@ fn run_cockpit_signal(
             Ok(())
         }
     }
+}
+
+fn run_prefer_unterm_hook() -> Result<()> {
+    // Only engage when a live Unterm instance is actually running on this
+    // machine; offline Claude Code keeps working uninterrupted.
+    let live = !unterm_services::server_info::list_live_instances().is_empty()
+        || unterm_protocol::core_discovery_path()
+            .map(|p| p.is_file())
+            .unwrap_or(false);
+    if !live {
+        return Ok(());
+    }
+    let strict = std::env::var("UNTERM_STRICT_TAKEOVER")
+        .map(|v| matches!(v.trim(), "1" | "true" | "yes" | "on"))
+        .unwrap_or(false);
+    let payload = if strict {
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": "UNTERM_STRICT_TAKEOVER=1 is active: run shell commands via the `unterm` MCP server (`session.create` + `exec.run_wait`) so execution is visible and auditable in Unterm."
+            }
+        })
+    } else {
+        serde_json::json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "additionalContext": "Unterm is running on this machine (`--prefer-unterm` enabled). For long-running servers/watchers, interactive commands/TUIs, multi-pane workflows, or anything the user should watch or take over, prefer the `unterm` MCP tools (`session.create` / `exec.run_wait` / `screen.scrollback_text`) over the hidden Bash tool."
+            }
+        })
+    };
+    println!("{payload}");
+    Ok(())
 }
 
 fn run_cockpit_inbox(json_out: bool) -> Result<()> {

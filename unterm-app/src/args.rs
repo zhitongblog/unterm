@@ -26,6 +26,9 @@ pub struct Args {
     /// Be the administrator window: elevated, alone, and unreachable. See
     /// `admin`.
     pub admin: bool,
+    /// Launched by Windows COM LocalServer32 (`-Embedding` / `--embedding`)
+    /// to accept a Windows 11 Default Terminal (`ITerminalHandoff`) session.
+    pub embedding: bool,
     /// Arguments that meant nothing here, kept so they can be reported.
     pub unrecognised: Vec<String>,
 }
@@ -47,15 +50,19 @@ pub fn parse<I: IntoIterator<Item = String>>(arguments: I) -> Args {
             "start" => {}
             "--tab" => args.tab = true,
             "--admin" => args.admin = true,
+            "-Embedding" | "--embedding" | "/Embedding" | "-embedding" => args.embedding = true,
             "--config" | "-c" => args.config = rest.next().map(PathBuf::from),
-            "--cwd" => args.cwd = rest.next().map(PathBuf::from),
+            "--cwd" | "--working-directory" => args.cwd = rest.next().map(PathBuf::from),
             "--profile" => args.profile = rest.next(),
-            "--" => {
+            "--" | "-e" | "-x" => {
                 args.command.extend(rest);
                 break;
             }
             other if other.starts_with("--cwd=") => {
                 args.cwd = Some(PathBuf::from(&other["--cwd=".len()..]));
+            }
+            other if other.starts_with("--working-directory=") => {
+                args.cwd = Some(PathBuf::from(&other["--working-directory=".len()..]));
             }
             other if other.starts_with("--config=") => {
                 args.config = Some(PathBuf::from(&other["--config=".len()..]));

@@ -145,7 +145,8 @@ pub fn maybe_register_ai_agents() {
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|| cli_name.clone());
-            let expected_stamp = format_setup_ai_stamp(current, &cli_display);
+            let agents_sig = detected_agent_signature();
+            let expected_stamp = format_setup_ai_stamp(current, &cli_display, &agents_sig);
 
             if std::fs::read_to_string(&stamp)
                 .map(|s| s.trim() == expected_stamp)
@@ -190,8 +191,36 @@ pub fn maybe_register_ai_agents() {
         .ok();
 }
 
-fn format_setup_ai_stamp(version: &str, cli_path: &str) -> String {
-    format!("{version}\n{cli_path}")
+fn format_setup_ai_stamp(version: &str, cli_path: &str, agents_sig: &str) -> String {
+    format!("{version}\n{cli_path}\n{agents_sig}")
+}
+
+/// Fast local fingerprint (<0.5 ms `stat` checks) of which known AI agent
+/// config directories currently exist on this machine. Including it in
+/// `setup-ai.stamp` ensures that installing a new AI agent AFTER Unterm
+/// automatically triggers `setup-ai` on the next launch.
+fn detected_agent_signature() -> String {
+    let Some(home) = dirs_next::home_dir() else {
+        return String::new();
+    };
+    const CLIENTS: &[(&str, &[&str])] = &[
+        ("agy", &[".gemini/antigravity-cli", ".gemini/config"]),
+        ("claude-code", &[".claude.json", ".claude"]),
+        ("codex", &[".codex"]),
+        ("cursor", &[".cursor"]),
+        ("gemini", &[".gemini"]),
+        ("kimi", &[".kimi"]),
+        ("opencode", &[".config/opencode"]),
+        ("qwen", &[".qwen"]),
+        ("windsurf", &[".codeium/windsurf"]),
+    ];
+    let mut ids = Vec::new();
+    for (id, paths) in CLIENTS {
+        if paths.iter().any(|p| home.join(p).exists()) {
+            ids.push(*id);
+        }
+    }
+    ids.join(",")
 }
 
 /// Canonicalize `path` while stripping Windows' `\\?\` verbatim prefix, which
@@ -548,11 +577,28 @@ mod setup_ai_tests {
     }
 
     #[test]
-    fn stamp_encodes_both_version_and_cli_path() {
-        let s1 = format_setup_ai_stamp("0.75.1", "/Applications/Unterm.app/Contents/MacOS/unterm-cli");
-        let s2 = format_setup_ai_stamp("0.75.1", "/Users/alex/Downloads/Unterm.app/Contents/MacOS/unterm-cli");
+    fn stamp_encodes_version_cli_path_and_agents() {
+        let s1 = format_setup_ai_stamp(
+            "0.75.1",
+            "/Applications/Unterm.app/Contents/MacOS/unterm-cli",
+            "claude-code,codex",
+        );
+        let s2 = format_setup_ai_stamp(
+            "0.75.1",
+            "/Users/alex/Downloads/Unterm.app/Contents/MacOS/unterm-cli",
+            "claude-code,codex",
+        );
+        let s3 = format_setup_ai_stamp(
+            "0.75.1",
+            "/Applications/Unterm.app/Contents/MacOS/unterm-cli",
+            "claude-code,codex,cursor",
+        );
         assert_ne!(s1, s2, "moving the install path must invalidate the stamp");
-        assert_eq!(s1, "0.75.1\n/Applications/Unterm.app/Contents/MacOS/unterm-cli");
+        assert_ne!(s1, s3, "installing a new AI agent must invalidate the stamp");
+        assert_eq!(
+            s1,
+            "0.75.1\n/Applications/Unterm.app/Contents/MacOS/unterm-cli\nclaude-code,codex"
+        );
     }
 
     #[test]

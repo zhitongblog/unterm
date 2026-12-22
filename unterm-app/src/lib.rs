@@ -64,6 +64,7 @@ mod ui_tokens;
 mod unicode_names;
 mod window;
 mod win_chrome;
+mod win_defterm;
 mod window_buttons;
 mod workspaces;
 mod worktree;
@@ -265,7 +266,7 @@ fn run() -> anyhow::Result<()> {
     // `FrameCache`, and window-to-pane ownership). Spawning a second GUI
     // process against the same `unterm-core` caused both processes to adopt
     // every Core session into duplicate tabs and fight over PTY resizes.
-    if !admin {
+    if !admin && !args.embedding {
         if args.tab {
             if let Some(cwd) = args.cwd.as_deref() {
                 match forward::open_tab_in_live_window(cwd) {
@@ -288,6 +289,10 @@ fn run() -> anyhow::Result<()> {
             }
         }
     }
+
+    // Register Windows 11 Default Terminal COM server (`ITerminalHandoff` v1/v2/v3)
+    // so Windows can hand off console app launches directly into this instance.
+    win_defterm::start_listener();
 
     // A Lua config from an older build, converted once so the settings the
     // user wrote are not silently dropped on upgrade.

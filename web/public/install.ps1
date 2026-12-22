@@ -1,4 +1,4 @@
-# Unterm one-shot installer for Windows.
+﻿# Unterm one-shot installer for Windows.
 #
 # Usage:
 #   irm https://unterm.app/install.ps1 | iex
@@ -129,9 +129,14 @@ switch ($proc.ExitCode) {
 
 # --- Verify ----------------------------------------------------------------
 $expected = "$env:ProgramFiles\Unterm\unterm.exe"
+$cliPath  = "$env:ProgramFiles\Unterm\unterm-cli.exe"
 if (Test-Path $expected) {
   Ok "installed to $expected"
-  Say 'launch with: Start Menu → Unterm'
+  if (Test-Path $cliPath) {
+    Say 'wiring unterm-cli PATH, Agent Skills, IDE external terminal, and MCP servers...'
+    try { & $cliPath setup-ai } catch { Warn "setup-ai reported: $_" }
+  }
+  Say 'launch with: Start Menu → Unterm (optional: unterm-cli default-terminal --enable)'
 } else {
   Warn "couldn't find $expected — install may have gone elsewhere. Check log: $log"
 }

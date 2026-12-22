@@ -13,6 +13,8 @@ mod agent;
 mod api_agent;
 mod client;
 mod cockpit_hooks;
+mod default_terminal;
+mod defterm_bridge;
 mod exec;
 mod fleet;
 mod i18n;
@@ -334,12 +336,21 @@ enum SubCommand {
 
     #[command(
         name = "setup-ai",
-        about = "Register Unterm with every AI coding agent on this machine \
-                 (Claude Code / Codex / Gemini / Cursor / Windsurf / OpenCode) \
-                 so they auto-discover and can drive the terminal. Idempotent; \
-                 use --remove to undo."
+        about = "Register Unterm (MCP + SKILL.md + CLI PATH + IDE external terminal + hooks) \
+                 with every AI coding agent on this machine. Use --prefer-unterm to route \
+                 agent shell commands into Unterm; --remove to undo."
     )]
     SetupAi(SetupAiCommand),
+
+    #[command(
+        name = "default-terminal",
+        about = "Set, inspect, or restore Unterm as the OS default terminal \
+                 (Windows 11 DelegationTerminal COM, macOS LaunchServices, Linux XDG/GNOME/KDE)"
+    )]
+    DefaultTerminal(default_terminal::DefaultTerminalCommand),
+
+    #[command(name = "_defterm-bridge", hide = true)]
+    DeftermBridge(defterm_bridge::DeftermBridgeCommand),
 
     #[command(
         name = "mcp-stdio",
@@ -496,6 +507,8 @@ fn main() -> Result<()> {
         SubCommand::Remote(cmd) => remote::run(cmd, opts.json),
         SubCommand::RemoteCore(cmd) => remote_core::run(cmd, opts.json),
         SubCommand::SetupAi(cmd) => run_setup_ai(cmd, opts.json),
+        SubCommand::DefaultTerminal(cmd) => default_terminal::run(cmd, opts.json),
+        SubCommand::DeftermBridge(cmd) => defterm_bridge::run(cmd),
         SubCommand::McpStdio(cmd) => run_mcp_stdio(cmd),
         SubCommand::McpTrim(cmd) => mcp_trim::run(cmd),
         SubCommand::ConnectorStdio(cmd) => unterm_settings::connectors::run_stdio(&cmd.id),
@@ -919,6 +932,7 @@ mod command_line_tests {
             "reference",
             "server",
             "setup-ai",
+            "default-terminal",
             "mcp-stdio",
             "settings",
             "policy",

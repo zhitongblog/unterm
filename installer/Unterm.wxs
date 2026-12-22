@@ -166,6 +166,22 @@
           Value="1"
           KeyPath="yes" />
       </Component>
+      <!-- Register Unterm as a Windows 11 Default Terminal COM LocalServer32
+           (ITerminalHandoff / ITerminalHandoff2 / ITerminalHandoff3) and
+           standard App Paths entry so `unterm-cli default-terminal --enable`
+           and Windows Settings recognize Unterm immediately after install. -->
+      <Component Id="WindowsDefaultTerminalCom" Guid="4F6A9C21-7D8E-4B13-9A55-2E8C7D1F3B40">
+        <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{9D4E7B62-8C3A-4E15-B4F1-7A2E9C0D5812}">
+          <RegistryValue Type="string" Value="Unterm" KeyPath="yes" />
+          <RegistryKey Key="LocalServer32">
+            <RegistryValue Type="string" Value="&quot;[INSTALLFOLDER]unterm.exe&quot; -Embedding" />
+          </RegistryKey>
+        </RegistryKey>
+        <RegistryKey Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\App Paths\unterm.exe">
+          <RegistryValue Type="string" Value="[INSTALLFOLDER]unterm.exe" />
+          <RegistryValue Type="string" Name="Path" Value="[INSTALLFOLDER]" />
+        </RegistryKey>
+      </Component>
       <!-- The engine daemon. The GUI and CLI spawn it from beside their own
            executable (ensure_running); an install without it silently falls
            back to the in-process engine and none of the Core architecture
