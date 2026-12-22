@@ -168,7 +168,7 @@
       </Component>
       <!-- Register Unterm as a Windows 11 Default Terminal COM LocalServer32
            (ITerminalHandoff / ITerminalHandoff2 / ITerminalHandoff3) and
-           standard App Paths entry so `unterm-cli default-terminal --enable`
+           standard App Paths entry so `unterm-cli default-terminal`
            and Windows Settings recognize Unterm immediately after install. -->
       <Component Id="WindowsDefaultTerminalCom" Guid="4F6A9C21-7D8E-4B13-9A55-2E8C7D1F3B40">
         <RegistryKey Root="HKLM" Key="Software\Classes\CLSID\{9D4E7B62-8C3A-4E15-B4F1-7A2E9C0D5812}">
