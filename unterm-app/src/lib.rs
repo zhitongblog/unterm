@@ -501,7 +501,7 @@ fn finish_startup(
     startup_trace::mark("app.created");
     // A plain launch reopens where the last one closed; naming a directory
     // or a command on the line asks for something specific instead.
-    if args.cwd.is_none() && args.command.is_empty() {
+    if !args.embedding && args.cwd.is_none() && args.command.is_empty() {
         if let Some(saved) = session_restore::load() {
             app.set_restore(saved);
         }

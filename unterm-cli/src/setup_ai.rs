@@ -100,6 +100,7 @@ alwaysApply: true
 ---
 ";
 
+#[cfg(unix)]
 const WRAPPER_MARKER: &str = "# managed by unterm-cli setup-ai";
 
 const BLOCK_BEGIN: &str = "<!-- BEGIN UNTERM (managed by `unterm-cli setup-ai`) -->";
@@ -737,6 +738,7 @@ fn commit_json(path: &Path, before: &Value, after: &Value, remove: bool, dry_run
 /// Insert (or replace, or remove) the marker-delimited Unterm block in a
 /// global context file. We only ever touch the region between our markers —
 /// the rest of the user's CLAUDE.md / AGENTS.md is untouched.
+#[cfg(test)]
 fn apply_context(path: &Path, remove: bool, dry_run: bool) -> Action {
     apply_context_with_mode(path, false, false, remove, dry_run)
 }
@@ -813,6 +815,7 @@ fn apply_cursor_rule(path: &Path, prefer_unterm: bool, remove: bool, dry_run: bo
     }
 }
 
+#[cfg(test)]
 fn managed_block() -> String {
     managed_block_with_mode(false)
 }

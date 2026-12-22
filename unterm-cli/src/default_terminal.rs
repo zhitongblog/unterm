@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 pub const UNTERM_TERMINAL_CLSID: &str = "{9D4E7B62-8C3A-4E15-B4F1-7A2E9C0D5812}";
 #[allow(dead_code)]
-const OPENCONSOLE_CLSID: &str = "{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}";
+const OPENCONSOLE_STABLE_CLSID: &str = "{2EACA947-7F5F-4CFA-BA87-8F7FBEEFBE69}";
+#[allow(dead_code)]
+const OPENCONSOLE_PREVIEW_CLSID: &str = "{574CBA30-70A9-49EB-900F-D61636B3B7B6}";
 #[allow(dead_code)]
 const CONHOST_CLSID: &str = "{B23D10C0-E52E-411E-9D5B-C09FDF709C7D}";
 #[allow(dead_code)]
@@ -138,10 +140,13 @@ fn enable_os_default() -> Result<StatusReport> {
         }
     }
 
-    // 3. Pick OpenConsole proxy CLSID if present on this Windows 11 machine,
-    //    otherwise keep/use legacy conhost CLSID.
-    let console_clsid = if win_reg::clsid_exists(OPENCONSOLE_CLSID) {
-        OPENCONSOLE_CLSID
+    // 3. Pick OpenConsole proxy CLSID if present on this Windows 11 machine
+    //    (Stable or Preview Windows Terminal in PackagedCom / classic COM),
+    //    otherwise fall back to legacy conhost CLSID.
+    let console_clsid = if win_reg::clsid_exists(OPENCONSOLE_STABLE_CLSID) {
+        OPENCONSOLE_STABLE_CLSID
+    } else if win_reg::clsid_exists(OPENCONSOLE_PREVIEW_CLSID) {
+        OPENCONSOLE_PREVIEW_CLSID
     } else {
         CONHOST_CLSID
     };
@@ -219,7 +224,7 @@ mod win_reg {
     use winapi::um::winnt::{KEY_READ, KEY_WRITE, REG_SZ};
     use winapi::um::winreg::{
         RegCloseKey, RegCreateKeyExW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-        HKEY_CLASSES_ROOT, HKEY_CURRENT_USER,
+        HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
     };
 
     fn wide(s: &str) -> Vec<u16> {
@@ -314,14 +319,22 @@ mod win_reg {
     }
 
     pub fn clsid_exists(clsid: &str) -> bool {
-        let sub = wide(&format!(r"CLSID\{clsid}"));
+        let classic = wide(&format!(r"CLSID\{clsid}"));
+        let packaged = wide(&format!(
+            r"SOFTWARE\Classes\PackagedCom\ClassIndex\{clsid}"
+        ));
+        let probes = [
+            (HKEY_CLASSES_ROOT, classic.as_ptr()),
+            (HKEY_LOCAL_MACHINE, packaged.as_ptr()),
+            (HKEY_CURRENT_USER, packaged.as_ptr()),
+        ];
         unsafe {
-            let mut key: HKEY = std::ptr::null_mut();
-            if RegOpenKeyExW(HKEY_CLASSES_ROOT, sub.as_ptr(), 0, KEY_READ, &mut key)
-                == ERROR_SUCCESS as i32
-            {
-                RegCloseKey(key);
-                return true;
+            for (root, sub) in probes {
+                let mut key: HKEY = std::ptr::null_mut();
+                if RegOpenKeyExW(root, sub, 0, KEY_READ, &mut key) == ERROR_SUCCESS as i32 {
+                    RegCloseKey(key);
+                    return true;
+                }
             }
         }
         false
