@@ -978,10 +978,11 @@ fn ensure_cli_on_path(home: &Path, cli: &str, remove: bool, dry_run: bool) -> Ve
             } else if dry_run {
                 Action::Wrote
             } else {
-                match unterm_agents::installer::ensure_dir_on_user_path(dir) {
-                    Ok(true) => Action::Wrote,
-                    Ok(false) => Action::Unchanged,
-                    Err(e) => Action::Failed(e.to_string()),
+                let updated = unterm_agents::installer::ensure_dir_on_user_path(dir);
+                if updated.is_empty() {
+                    Action::Unchanged
+                } else {
+                    Action::Wrote
                 }
             };
             out.push(ExtraReport {

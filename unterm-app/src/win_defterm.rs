@@ -448,6 +448,11 @@ mod imp {
 
     struct OwnedHandle(HANDLE);
     unsafe impl Send for OwnedHandle {}
+    impl OwnedHandle {
+        fn raw(&self) -> HANDLE {
+            self.0
+        }
+    }
     impl Drop for OwnedHandle {
         fn drop(&mut self) {
             if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
@@ -648,7 +653,7 @@ mod imp {
                         let mut read: DWORD = 0;
                         let ok = unsafe {
                             ReadFile(
-                                term_out_read.0,
+                                term_out_read.raw(),
                                 buf.as_mut_ptr() as *mut c_void,
                                 buf.len() as DWORD,
                                 &mut read,
@@ -682,7 +687,7 @@ mod imp {
                                 let mut written: DWORD = 0;
                                 let ok = unsafe {
                                     WriteFile(
-                                        term_in_write.0,
+                                        term_in_write.raw(),
                                         payload.as_ptr() as *const c_void,
                                         payload.len() as DWORD,
                                         &mut written,
@@ -701,7 +706,7 @@ mod imp {
                                 let mut written: DWORD = 0;
                                 unsafe {
                                     WriteFile(
-                                        signal.0,
+                                        signal.raw(),
                                         msg.as_ptr() as *const c_void,
                                         msg.len() as DWORD,
                                         &mut written,
@@ -716,7 +721,7 @@ mod imp {
 
                 if let Some(cli_h) = client {
                     unsafe {
-                        WaitForSingleObject(cli_h.0, INFINITE);
+                        WaitForSingleObject(cli_h.raw(), INFINITE);
                     }
                 }
                 let _ = out_pump.join();
