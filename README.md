@@ -479,3 +479,5 @@ Unterm is built by a very small team, so most people find it because another dev
 ---
 
 If Unterm saves you time, [star it on GitHub](https://github.com/zhitongblog/unterm) or [AtomGit](https://atomgit.com/zhitongblog/unterm) — it is the main way other people discover it.
+
+Free companion tools by the same maker: [AI Subscription vs API Cost Calculator](https://doaipm.com/zh/tools/ai-cost/?utm_source=unterm_readme) · [AI Product Brief Generator](https://doaipm.com/zh/tools/brief/?utm_source=unterm_readme) · [17 Local-First Apps](https://doaipm.com/zh/products/?utm_source=unterm_readme)
