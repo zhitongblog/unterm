@@ -56,15 +56,38 @@ pub fn run(cmd: InstanceCommand, json_out: bool) -> Result<()> {
     let mut client = McpClient::connect()?;
     match cmd.sub {
         InstanceSubCommand::List => {
-            let result = client.call("instance.list", json!({}))?;
+            let mut result = client.call("instance.list", json!({}))?;
+            let instances = result
+                .get("instances")
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let listed_pids: Vec<u64> = instances
+                .iter()
+                .filter_map(|i| i.get("pid").and_then(|v| v.as_u64()))
+                .collect();
+            let elevated_pids = detect_unlisted_elevated_unterm_pids(&listed_pids);
+            if !elevated_pids.is_empty() {
+                let pid_list = elevated_pids
+                    .iter()
+                    .map(|p| p.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let note = format!(
+                    "Detected {} additional Unterm process(es) (PID {}) likely running elevated (Administrator). \
+                     Windows privilege isolation prevents a non-elevated CLI/MCP session from controlling an elevated instance; \
+                     run the command or agent inside that elevated Unterm window instead.",
+                    elevated_pids.len(),
+                    pid_list
+                );
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("elevated_unlisted_pids".to_string(), json!(elevated_pids));
+                    obj.insert("note".to_string(), json!(note));
+                }
+            }
             if json_out {
                 print_json(&result);
             } else {
-                let instances = result
-                    .get("instances")
-                    .and_then(|v| v.as_array())
-                    .cloned()
-                    .unwrap_or_default();
                 if instances.is_empty() {
                     println!("No live Unterm instances.");
                 } else {
@@ -89,6 +112,9 @@ pub fn run(cmd: InstanceCommand, json_out: bool) -> Result<()> {
                             instance.get("title").and_then(|v| v.as_str()).unwrap_or("")
                         );
                     }
+                }
+                if let Some(note) = result.get("note").and_then(|v| v.as_str()) {
+                    println!("\nNote: {note}");
                 }
             }
         }
@@ -137,6 +163,55 @@ pub fn run(cmd: InstanceCommand, json_out: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// On Windows, an elevated (Administrator) Unterm window intentionally stays
+/// isolated from unelevated processes (UIPI / separate state), so it does not
+/// appear in `instance.list`. Detect live `unterm.exe` PIDs that are absent
+/// from the listed instances via Toolhelp32 so `instance list` can explain why.
+#[cfg(windows)]
+fn detect_unlisted_elevated_unterm_pids(listed_pids: &[u64]) -> Vec<u32> {
+    use winapi::um::handleapi::{CloseHandle, INVALID_HANDLE_VALUE};
+    use winapi::um::tlhelp32::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut out = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap.is_null() || snap == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
+                if exe.eq_ignore_ascii_case("unterm.exe")
+                    && !listed_pids.contains(&(entry.th32ProcessID as u64))
+                {
+                    out.push(entry.th32ProcessID);
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    out.sort_unstable();
+    out
+}
+
+#[cfg(not(windows))]
+fn detect_unlisted_elevated_unterm_pids(_listed_pids: &[u64]) -> Vec<u32> {
+    Vec::new()
 }
 
 fn print_instance_info(result: &serde_json::Value) {

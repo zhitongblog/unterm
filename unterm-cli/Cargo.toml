@@ -45,7 +45,7 @@ libc.workspace = true
 core-foundation.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-winapi = { workspace = true, features = ["winuser", "processthreadsapi", "handleapi", "winbase", "winreg", "consoleapi", "wincon", "processenv", "fileapi", "synchapi", "winnt"] }
+winapi = { workspace = true, features = ["winuser", "processthreadsapi", "handleapi", "winbase", "winreg", "consoleapi", "wincon", "processenv", "fileapi", "synchapi", "winnt", "tlhelp32"] }
 
 [target.'cfg(windows)'.build-dependencies]
 embed-resource = { workspace = true }

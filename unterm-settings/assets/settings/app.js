@@ -1763,7 +1763,8 @@ function untermSettings() {
           : Array.isArray(audit.entries) ? audit.entries
           : [];
         this.mcp.clients = clientsRes.clients || [];
-        this.mcp.autonomy = runSettings.autonomy || 'balanced';
+        const rs = (runSettings && runSettings.settings) || runSettings || {};
+        this.mcp.autonomy = rs.autonomy || 'balanced';
         this.mcp.helpers = helpersRes.helpers || [];
         this.mcp.loaded = true;
       } catch (e) {
@@ -1815,9 +1816,18 @@ function untermSettings() {
     async setAutonomy(level) {
       this.mcp.autonomySaving = true;
       try {
-        const res = await this.api('POST', '/api/console/run-settings', { autonomy: level });
-        this.mcp.autonomy = res.autonomy || level;
-        this.toast('已切换 AI 风险自治等级为: ' + this.mcp.autonomy);
+        const res = await this.api('POST', '/api/console/run-settings', {
+          autonomy: level,
+          auto_approve: level !== 'cautious',
+        });
+        const rs = (res && res.settings) || res || {};
+        this.mcp.autonomy = rs.autonomy || level;
+        const label = this.mcp.autonomy === 'balanced'
+          ? '智能自动批准 (默认开)'
+          : this.mcp.autonomy === 'autonomous'
+            ? '全部自动放行'
+            : '严格审批';
+        this.toast('已切换 AI 审批模式为: ' + label);
       } catch (e) {
         this.toast('切换自治等级失败: ' + e.message, 'error');
       } finally {

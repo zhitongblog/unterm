@@ -1155,6 +1155,8 @@ impl WindowState {
             last_focused_confirmation: None,
             confirm_card_rect: None,
             confirm_hitboxes: Vec::new(),
+            waiting_agent_alert: None,
+            waiting_alert_rect: None,
             drawn_suggestions: 0,
             startup_first_frame_marked: false,
             startup_terminal_content_marked: false,
@@ -1401,6 +1403,11 @@ struct WindowState {
     confirm_card_rect: Option<(f32, f32, f32, f32)>,
     /// Clickable button hitboxes on the confirmation alert card.
     confirm_hitboxes: Vec<((f32, f32, f32, f32), unterm_mcp::handler::ConfirmationDecision)>,
+    /// Clickable amber jump pill when a background tab's CLI agent enters WaitingForUser:
+    /// `(pane_id, agent_name, expires_at)`.
+    waiting_agent_alert: Option<(usize, String, std::time::Instant)>,
+    /// Pixel bounds `(left, top, right, bottom)` of the visible waiting-agent jump pill.
+    waiting_alert_rect: Option<(f32, f32, f32, f32)>,
     /// Pending suggestions drawn in the last frame.
     drawn_suggestions: usize,
     /// Startup trace should record only the first presented frame.
@@ -2975,8 +2982,10 @@ impl App {
     ) {
         self.window.confirm_card_rect = None;
         self.window.confirm_hitboxes.clear();
+        self.window.waiting_alert_rect = None;
 
         let Some(view) = unterm_mcp::handler::pending_confirmation_view() else {
+            self.append_waiting_agent_alert(window_width, quads);
             return;
         };
         let is_zh = unterm_services::i18n::current_locale().starts_with("zh");
@@ -3281,6 +3290,130 @@ impl App {
                 quads,
             );
         }
+    }
+
+    fn append_waiting_agent_alert(
+        &mut self,
+        window_width: f32,
+        quads: &mut unterm_render::quads::FrameQuads,
+    ) {
+        let Some((pane_id, agent_name, expires_at)) = self.window.waiting_agent_alert.clone()
+        else {
+            return;
+        };
+        if expires_at <= std::time::Instant::now()
+            || self.focused_session() == pane_id
+            || self.window.tabs.tab_of_pane(pane_id).is_none()
+        {
+            self.window.waiting_agent_alert = None;
+            return;
+        }
+        let is_zh = unterm_services::i18n::current_locale().starts_with("zh");
+        let metrics = self.window.font.metrics();
+        let chrome_metrics = self.window.chrome_font.metrics();
+        let height = self.window.state.as_ref().map(|live| live.height).unwrap_or(600) as f32;
+        let pt = self.chrome_pt();
+        let dock_left = self.dock_width(metrics);
+        let strip_width = (window_width - dock_left).max(0.0);
+        if strip_width < 120.0 {
+            return;
+        }
+
+        let tab_num = self
+            .window
+            .tabs
+            .tab_of_pane(pane_id)
+            .and_then(|tid| {
+                self.window
+                    .tabs
+                    .tab_ids()
+                    .iter()
+                    .position(|&t| t == tid)
+                    .map(|idx| idx + 1)
+            });
+        let label = match tab_num {
+            Some(n) if is_zh => {
+                format!("\u{1F514} {agent_name} (Tab {n}) 正在等待确认  ·  点击切至该 Agent \u{2192}")
+            }
+            Some(n) => {
+                format!("\u{1F514} {agent_name} (Tab {n}) needs approval  ·  Click to switch \u{2192}")
+            }
+            None if is_zh => {
+                format!("\u{1F514} {agent_name} (#{pane_id}) 正在等待确认  ·  点击切至该 Agent \u{2192}")
+            }
+            None => {
+                format!("\u{1F514} {agent_name} (#{pane_id}) needs approval  ·  Click to switch \u{2192}")
+            }
+        };
+
+        let pad_x = (14.0 * pt).round();
+        let pill_h = (chrome_metrics.height + 12.0 * pt).round().max(30.0 * pt);
+        let text_w = self.chrome_width(&label);
+        let pill_w = (text_w + pad_x * 2.0)
+            .round()
+            .min((strip_width - 24.0 * pt).max(80.0));
+        let pill_left = (dock_left + (strip_width - pill_w) / 2.0).round();
+        let bottom_gap = (self.status_bar_height().max(12.0 * pt) + 8.0 * pt).round();
+        let pill_top = (height - pill_h - bottom_gap).max(self.top_bar_height() + 8.0 * pt);
+        let pill_r = pill_h / 2.0;
+
+        self.window.waiting_alert_rect = Some((
+            pill_left,
+            pill_top,
+            pill_left + pill_w,
+            pill_top + pill_h,
+        ));
+
+        let amber: [f32; 4] = [0.96, 0.62, 0.07, 1.0];
+        let amber_glow: [f32; 4] = [0.96, 0.62, 0.07, 0.30];
+        let is_light = self.window.colors.background[0]
+            + self.window.colors.background[1]
+            + self.window.colors.background[2]
+            > 1.5;
+        let bg: [f32; 4] = if is_light {
+            [1.0, 0.96, 0.88, 0.99]
+        } else {
+            [0.18, 0.11, 0.04, 0.97]
+        };
+        let fg: [f32; 4] = if is_light {
+            [0.24, 0.12, 0.02, 1.0]
+        } else {
+            [1.0, 0.95, 0.84, 1.0]
+        };
+
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            pill_left - 3.0,
+            pill_top - 3.0,
+            pill_w + 6.0,
+            pill_h + 6.0,
+            pill_r + 3.0,
+            amber_glow,
+        ));
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            pill_left - 1.5,
+            pill_top - 1.5,
+            pill_w + 3.0,
+            pill_h + 3.0,
+            pill_r + 1.5,
+            amber,
+        ));
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            pill_left,
+            pill_top,
+            pill_w,
+            pill_h,
+            pill_r,
+            bg,
+        ));
+        let max_chars = ((pill_w - pad_x * 2.0) / chrome_metrics.width.max(6.0))
+            .floor()
+            .max(12.0) as usize;
+        let clipped = crate::statusbar::middle(&label, max_chars);
+        let text_top = pill_top
+            + ((pill_h - chrome_metrics.height) / 2.0
+                + crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt)
+                .max(0.0);
+        self.append_chrome(&clipped, fg, (pill_left + pad_x, text_top), quads);
     }
 
     fn append_status_bar(
@@ -7833,6 +7966,15 @@ impl App {
                         _ => None,
                     };
                     if let Some(text) = msg {
+                        if matches!(status.state, AgentState::WaitingForUser)
+                            && status.pane_id != focused_pane
+                        {
+                            self.window.waiting_agent_alert = Some((
+                                status.pane_id as usize,
+                                status.agent.clone(),
+                                std::time::Instant::now() + std::time::Duration::from_secs(12),
+                            ));
+                        }
                         if !self.window.focused {
                             let _ = unterm_services::toast::notify(&unterm_protocol::product_name(), &text);
                             crate::updates::notify(text.clone());
@@ -10447,6 +10589,34 @@ impl App {
             unterm_mcp::handler::resolve_confirmation(view.id, decision);
             if let Some(live) = self.window.state.as_ref() {
                 live.window.request_redraw();
+            }
+        }
+        self.window.drawn_revision = None;
+        true
+    }
+
+    /// Click on the floating amber waiting-agent jump pill: switches straight to
+    /// the background tab & pane where that CLI agent is waiting for input.
+    fn click_waiting_agent_alert(&mut self) -> bool {
+        let Some((left, top, right, bottom)) = self.window.waiting_alert_rect else {
+            return false;
+        };
+        let (px, py) = self.window.pointer;
+        if px < left || px > right || py < top || py > bottom {
+            return false;
+        }
+        let target = self.window.waiting_agent_alert.take();
+        self.window.waiting_alert_rect = None;
+        if let Some((pane_id, _, _)) = target {
+            if let Some(tab_id) = self.window.tabs.tab_of_pane(pane_id) {
+                self.window.tabs.set_active_tab(tab_id);
+                self.window.tab_id = Some(tab_id);
+                let _ = self.window.tabs.set_active_pane(pane_id);
+                if let Some(live) = self.window.state.as_mut() {
+                    live.session_id = pane_id;
+                    live.window.request_redraw();
+                }
+                self.resize_panes();
             }
         }
         self.window.drawn_revision = None;
@@ -19327,7 +19497,7 @@ impl ApplicationHandler for App {
                 if state == ElementState::Pressed
                     && button == MouseButton::Left
                     && !secondary
-                    && self.click_confirmation_banner()
+                    && (self.click_confirmation_banner() || self.click_waiting_agent_alert())
                 {
                     return;
                 }

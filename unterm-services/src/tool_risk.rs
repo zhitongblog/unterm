@@ -102,7 +102,12 @@ impl Autonomy {
             Self::Cautious => risk == Risk::Read,
             Self::Balanced => match risk {
                 Risk::Read | Risk::LocalMutation | Risk::Exec => true,
-                Risk::ExternalSideEffect => !command.is_some_and(unterm_gateway::is_catastrophic_command),
+                // Auto-approve daily dev shell commands (git push, ssh, curl, gh,
+                // brew/winget install), but keep non-command external commits
+                // (e.g. clicking "Send" / "Publish" in a browser) gated.
+                Risk::ExternalSideEffect => {
+                    command.is_some_and(|cmd| !unterm_gateway::is_catastrophic_command(cmd))
+                }
                 Risk::Destructive => {
                     command.is_some_and(|cmd| !unterm_gateway::is_catastrophic_command(cmd))
                 }

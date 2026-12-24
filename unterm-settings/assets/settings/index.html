@@ -1338,9 +1338,9 @@
           <div class="mt-6 rounded-lg border border-notion-border bg-notion-surface p-5">
             <div class="flex items-center justify-between gap-4">
               <div>
-                <h3 class="text-sm font-semibold">AI 风险分级自治与安全护栏（Risk-Tiered Autonomy）</h3>
+                <h3 class="text-sm font-semibold">AI 自动批准与安全防线（Auto-Approve &amp; Autonomy）</h3>
                 <p class="mt-1 text-xs text-notion-faint">
-                  控制外部或内置 AI Agent 执行命令时的审批粒度。破坏性指令（如 <code class="font-mono">rm -rf</code>、<code class="font-mono">git push --force</code>、<code class="font-mono">DROP TABLE</code>）在任何模式下都会被强制拦截确认。
+                  默认开启「智能自动批准」：日常开发命令零打扰自动放行，仅对核弹级红线（删根目录/家目录、<code class="font-mono">git push --force</code>、格式化/关机、浏览器发送/付款、敏感凭证）弹窗并自动切至对应 Agent。
                 </p>
               </div>
               <span class="rounded border border-notion-border px-2 py-0.5 font-mono text-[11px] text-notion-teal" x-text="'当前: ' + mcp.autonomy"></span>
@@ -1350,34 +1350,17 @@
               <button
                 type="button"
                 class="flex flex-col items-start rounded-md border p-3.5 text-left transition"
-                :class="mcp.autonomy === 'cautious'
-                  ? 'border-notion-teal bg-notion-teal/10'
-                  : 'border-notion-border bg-notion-bg hover:bg-notion-sunken'"
-                @click="setAutonomy('cautious')"
-              >
-                <div class="flex w-full items-center justify-between">
-                  <span class="text-sm font-semibold text-notion-ink">谨慎模式 (Cautious)</span>
-                  <span x-show="mcp.autonomy === 'cautious'" class="text-xs font-semibold text-notion-teal">● 已启用</span>
-                </div>
-                <p class="mt-1.5 text-xs text-notion-muted">
-                  仅自动放行纯只读查询命令（如 <code class="font-mono">ls</code>、<code class="font-mono">git status</code>、<code class="font-mono">rg</code>），任何修改或构建操作均需人工确认。
-                </p>
-              </button>
-
-              <button
-                type="button"
-                class="flex flex-col items-start rounded-md border p-3.5 text-left transition"
                 :class="mcp.autonomy === 'balanced'
                   ? 'border-notion-teal bg-notion-teal/10'
                   : 'border-notion-border bg-notion-bg hover:bg-notion-sunken'"
                 @click="setAutonomy('balanced')"
               >
                 <div class="flex w-full items-center justify-between">
-                  <span class="text-sm font-semibold text-notion-ink">平衡模式 (Balanced · 推荐)</span>
+                  <span class="text-sm font-semibold text-notion-ink">智能自动批准 (默认开 · 推荐)</span>
                   <span x-show="mcp.autonomy === 'balanced'" class="text-xs font-semibold text-notion-teal">● 已启用</span>
                 </div>
                 <p class="mt-1.5 text-xs text-notion-muted">
-                  自动放行只读命令与工作区内常规开发测试，并在修改前自动打下隐藏 Git 快照以便随时回滚。
+                  日常读写、测试、工作区 <code class="font-mono">rm</code>/<code class="font-mono">kill</code>、普通 <code class="font-mono">git push</code>/<code class="font-mono">ssh</code> 自动放行，仅拦截删系统目录、强推、付款与凭证等红线。
                 </p>
               </button>
 
@@ -1390,11 +1373,28 @@
                 @click="setAutonomy('autonomous')"
               >
                 <div class="flex w-full items-center justify-between">
-                  <span class="text-sm font-semibold text-notion-ink">全自治模式 (Autonomous)</span>
+                  <span class="text-sm font-semibold text-notion-ink">全部自动放行 (Autonomous)</span>
                   <span x-show="mcp.autonomy === 'autonomous'" class="text-xs font-semibold text-notion-teal">● 已启用</span>
                 </div>
                 <p class="mt-1.5 text-xs text-notion-muted">
-                  受信任 Agent 可全速自主执行开发与构建，仅对高危破坏性指令（<code class="font-mono">Destructive</code>）强制弹窗拦截。
+                  所有终端命令自动放行并记入审计日志，适合沙盒或无人值守长任务（敏感凭证与资金操作仍受保护）。
+                </p>
+              </button>
+
+              <button
+                type="button"
+                class="flex flex-col items-start rounded-md border p-3.5 text-left transition"
+                :class="mcp.autonomy === 'cautious'
+                  ? 'border-notion-teal bg-notion-teal/10'
+                  : 'border-notion-border bg-notion-bg hover:bg-notion-sunken'"
+                @click="setAutonomy('cautious')"
+              >
+                <div class="flex w-full items-center justify-between">
+                  <span class="text-sm font-semibold text-notion-ink">严格审批 (Cautious)</span>
+                  <span x-show="mcp.autonomy === 'cautious'" class="text-xs font-semibold text-notion-teal">● 已启用</span>
+                </div>
+                <p class="mt-1.5 text-xs text-notion-muted">
+                  仅自动放行纯只读查询（<code class="font-mono">ls</code>、<code class="font-mono">git status</code>），写文件与执行命令前均弹窗人工确认。
                 </p>
               </button>
             </div>

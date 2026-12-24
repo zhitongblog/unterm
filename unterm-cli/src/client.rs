@@ -302,6 +302,53 @@ impl InstanceRecord {
     }
 }
 
+fn detect_installed_cli_hint(current: Option<&std::path::Path>) -> String {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Some(pf) = std::env::var_os("ProgramFiles") {
+            candidates.push(PathBuf::from(pf).join("Unterm").join("unterm-cli.exe"));
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(
+                PathBuf::from(local)
+                    .join("Programs")
+                    .join("Unterm")
+                    .join("unterm-cli.exe"),
+            );
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        candidates.push(PathBuf::from("/Applications/Unterm.app/Contents/MacOS/unterm-cli"));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        candidates.push(PathBuf::from("/usr/bin/unterm-cli"));
+    }
+
+    let cur_canon = current.and_then(|p| std::fs::canonicalize(p).ok());
+    let installed = candidates.into_iter().find(|p| {
+        if !p.is_file() {
+            return false;
+        }
+        match (&cur_canon, std::fs::canonicalize(p).ok()) {
+            (Some(c), Some(i)) => c != &i,
+            _ => current != Some(p.as_path()),
+        }
+    });
+
+    match (current, installed) {
+        (Some(cur), Some(inst)) => format!(
+            " (current CLI: {}; installed CLI found at {} — check if an older copy on PATH such as ~/.cargo/bin is shadowing it)",
+            cur.display(),
+            inst.display()
+        ),
+        (Some(cur), None) => format!(" (current CLI: {})", cur.display()),
+        _ => String::new(),
+    }
+}
+
 fn validate_peer_identity(identity: Option<&BuildHandshake>) -> Result<()> {
     let Some(identity) = identity else {
         return Ok(());
@@ -313,8 +360,15 @@ fn validate_peer_identity(identity: Option<&BuildHandshake>) -> Result<()> {
     let code = compatibility
         .error_code()
         .unwrap_or("protocol_incompatible");
+    let path_hint = if matches!(compatibility, unterm_protocol::Compatibility::ProductVersionMismatch)
+    {
+        let cur = std::env::current_exe().ok();
+        detect_installed_cli_hint(cur.as_deref())
+    } else {
+        String::new()
+    };
     Err(anyhow!(
-        "{code}: running Unterm {} (protocol {}, schema {}) is incompatible with bridge {} (protocol {}, schema {}); drain this bridge and let the MCP client restart it from the installed unterm-cli",
+        "{code}: running Unterm {} (protocol {}, schema {}) is incompatible with bridge {} (protocol {}, schema {}); drain this bridge and let the MCP client restart it from the installed unterm-cli{path_hint}",
         identity.product_version,
         identity.protocol_version,
         identity.data_schema_version,

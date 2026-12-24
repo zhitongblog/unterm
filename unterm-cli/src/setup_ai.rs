@@ -995,7 +995,57 @@ fn ensure_cli_on_path(home: &Path, cli: &str, remove: bool, dry_run: bool) -> Ve
             });
         }
     }
+    if !remove {
+        for shadow in find_shadowing_cli_on_path(cli) {
+            out.push(ExtraReport {
+                name: "path:shadow-warning".to_string(),
+                path: shadow.display().to_string(),
+                action: Action::Skipped(
+                    "older/other unterm-cli earlier on PATH shadows this binary — remove it or reorder PATH",
+                ),
+            });
+        }
+    }
     out
+}
+
+fn find_shadowing_cli_on_path(active_cli: &str) -> Vec<PathBuf> {
+    let Some(path_os) = std::env::var_os("PATH") else {
+        return Vec::new();
+    };
+    let bin_name = if cfg!(windows) {
+        "unterm-cli.exe"
+    } else {
+        "unterm-cli"
+    };
+    let active_path = Path::new(active_cli);
+    let active_canon = std::fs::canonicalize(active_path).ok();
+    let mut shadows = Vec::new();
+    for dir in std::env::split_paths(&path_os) {
+        let candidate = dir.join(bin_name);
+        if !candidate.is_file() {
+            continue;
+        }
+        let cand_canon = std::fs::canonicalize(&candidate).ok();
+        let same = match (&active_canon, &cand_canon) {
+            (Some(a), Some(c)) => a == c,
+            _ => candidate == active_path,
+        };
+        if same {
+            // Reached the active CLI first (or after recording earlier shadows).
+            break;
+        }
+        // Skip our own managed ~/.local/bin wrapper on Unix.
+        #[cfg(unix)]
+        if std::fs::read_to_string(&candidate)
+            .map(|s| s.contains(WRAPPER_MARKER))
+            .unwrap_or(false)
+        {
+            break;
+        }
+        shadows.push(candidate);
+    }
+    shadows
 }
 
 // ---------------------------------------------------------------------------
