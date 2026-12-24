@@ -370,7 +370,7 @@ export function agentJsonLd(
       name: `Unterm for ${agent.name}`,
       applicationCategory: "DeveloperApplication",
       operatingSystem: "macOS, Windows, Linux",
-      softwareVersion: "0.76.3",
+      softwareVersion: "0.76.4",
       url,
       downloadUrl: "https://github.com/zhitongblog/unterm/releases/latest",
       description,

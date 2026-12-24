@@ -245,7 +245,7 @@ unterm-cli agent inbox`;
     </h1>
     <p class="mt-6 text-lg sm:text-xl text-notion-muted max-w-2xl mx-auto leading-relaxed text-balance">{t("home.hero.sub")}</p>
     <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
-      <a href="#v076" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition">✨ {isZhCN ? "v0.76.3 全 Agent 自动装 Skills & PATH · 三平台系统级默认终端" : "v0.76.3 Auto Agent Skills & PATH · OS-Level Default Terminal"}</a>
+      <a href="#v076" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition">✨ {isZhCN ? "v0.76.4 智能自动批准默认开 · 醒目审批自动切 Agent · 全 Agent Skills & 默认终端" : "v0.76.4 Smart Auto-Approve ON · Prominent Agent-Focus Alerts · Auto Skills & Default Terminal"}</a>
       <a href="#pain-points" class="px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-400/40 hover:border-rose-300 text-rose-200 transition">⚡ {t("home.hero.pill.pain")}</a>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-notion-teal">⚔️ {t("home.hero.pill.fleet")}</span>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-purple-300">📊 {t("home.hero.pill.hud")}</span>
@@ -474,24 +474,24 @@ unterm-cli agent inbox`;
   </div>
 </section>
 
-<!-- ============== NEW IN V0.76.3 · AUTO AGENT SKILLS, OS DEFAULT TERMINAL & AGENT RUNTIME ============== -->
+<!-- ============== NEW IN V0.76.4 · SMART AUTO-APPROVE, PROMINENT ALERTS, AUTO SKILLS & DEFAULT TERMINAL ============== -->
 <section id="v076" class="py-20 border-t border-notion-border relative overflow-hidden">
   <div class="max-w-6xl mx-auto px-6">
     <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
       <div class="max-w-3xl">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-xs font-mono text-emerald-300">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-          <span>{isZhCN ? "NEW IN V0.76.3 · 全 AGENT SKILLS · 三平台系统默认终端 · 智能体运行时" : "NEW IN V0.76.3 · AUTO AGENT SKILLS · OS DEFAULT TERMINAL · AGENT RUNTIME"}</span>
+          <span>{isZhCN ? "NEW IN V0.76.4 · 智能自动批准默认开 · 醒目审批切 Agent · 默认终端" : "NEW IN V0.76.4 · SMART AUTO-APPROVE ON · AGENT-FOCUS ALERTS · DEFAULT TERMINAL"}</span>
         </div>
         <h2 class="mt-4 text-3xl sm:text-4xl font-semibold tracking-tight text-notion-ink text-balance">
           {isZhCN
-            ? "安装即向全部 AI Agent 自动分发 SKILL.md 与 CLI PATH，并支持 Windows 11 / macOS / Linux 三平台系统级默认终端。"
-            : "Auto-distributes SKILL.md & CLI PATH to every AI agent on install, and registers Unterm as your OS-level default terminal on Windows 11, macOS & Linux."}
+            ? "默认开启智能自动批准，高危红线弹出醒目双行卡片并自动切至对应 Agent，安装即自带全 Agent Skills 与系统默认终端。"
+            : "Smart Auto-Approve ON by default, prominent alerts that auto-switch to the asking agent, plus auto-installed Agent Skills & OS default terminal."}
         </h2>
         <p class="mt-3 text-notion-muted leading-relaxed">
           {isZhCN
-            ? "v0.76.3 让 AI 与操作系统都默认走进 Unterm：安装后自动将标准 unterm SKILL.md、MCP、CLI PATH 与 IDE 外部终端配置分发给 9 大主流 Agent（新装 Agent 下次启动自动补齐），支持 --prefer-unterm 强路由接管，并通过 unterm-cli default-terminal --enable 在 Windows 11（原生 ITerminalHandoff3 COM）、macOS（LaunchServices）与 Linux（XDG / GNOME / KDE / update-alternatives）一键设为系统默认终端。"
-            : "v0.76.3 makes Unterm the default home for both AI agents and your OS: installs canonical SKILL.md, MCP, CLI PATH, and IDE external terminal config across 9 AI agents (with automatic fingerprint re-sync for newly installed agents), adds --prefer-unterm routing mode, and ships one-command OS default terminal registration (unterm-cli default-terminal --enable) for Windows 11 (native ITerminalHandoff3 COM), macOS (LaunchServices), and Linux (XDG / GNOME / KDE / update-alternatives)."}
+            ? "v0.76.4 让 AI 协同开发真正丝滑不打断：默认开启「智能自动批准」，日常读写、测试、工作区清理、kill 与普通 git push/ssh 全自动放行，仅对删根目录、强推、付款、敏感凭证等核弹红线弹出高对比琥珀/珊瑚红卡片并自动切换到对应 Agent 标签页；后台 CLI 等待确认也可点击琥珀胶囊直达；同时新增 Windows 管理员实例隔离提示与 PATH 遮蔽诊断（#88）。"
+            : "v0.76.4 eliminates approval fatigue while keeping hard safety boundaries: Smart Auto-Approve is ON by default for everyday dev commands and only interrupts on catastrophic red lines (root deletion, force push, payments, credentials, browser send/publish) with a high-contrast 2-row alert card that automatically switches to the asking agent's tab & pane. Background waiting CLI agents show a clickable amber jump pill, and Windows adds elevated-instance & PATH-shadowing diagnostics (#88)."}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5 shrink-0">
