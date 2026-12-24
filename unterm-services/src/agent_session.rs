@@ -838,7 +838,8 @@ fn start_with(
                         } else if let (Some(host), Some(level), Some(risk)) = (&host, autonomy, risk) {
                             // The same send again is never answered unasked:
                             // the first one may already have gone out.
-                            if level.allows(risk) && !repeat {
+                            let cmd = crate::tool_risk::command_of(input);
+                            if level.allows_command(risk, cmd.as_deref(), true) && !repeat {
                                 judged = Some((request_id.clone(), host.clone(), risk, input.clone()));
                             } else {
                                 pending.lock().unwrap().insert(request_id.clone(), input.clone());

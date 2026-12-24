@@ -15,12 +15,14 @@ use termwiz::cell::unicode_column_width;
 /// translated, "允许" is two characters and four columns, and measuring in
 /// characters lets a Chinese banner overrun the row it was fitted to -- which
 /// it did, cutting `[Esc] 拒绝` in half.
+#[allow(dead_code)]
 fn columns_of(text: &str) -> usize {
     unicode_column_width(text, None)
 }
 
 /// Cut `text` to at most `max` columns, appending an ellipsis if anything was
 /// dropped. Wide characters are never split down the middle.
+#[allow(dead_code)]
 fn cut_to_columns(text: &str, max: usize) -> String {
     if columns_of(text) <= max {
         return text.to_string();
@@ -50,6 +52,7 @@ fn cut_to_columns(text: &str, max: usize) -> String {
 /// The preview is truncated rather than wrapped: a banner that grows with the
 /// input can cover the screen it is asking about. The key hints give way last,
 /// because they are the part that answers the question.
+#[allow(dead_code)]
 pub fn status_line(agent: &str, method: &str, preview: &str, cols: usize) -> String {
     use unterm_services::i18n::t;
 
@@ -110,6 +113,47 @@ pub fn status_line(agent: &str, method: &str, preview: &str, cols: usize) -> Str
     cut_to_columns(&line, width)
 }
 
+/// Human-readable high-contrast badge label for the confirmation alert card.
+pub fn risk_badge_label(risk: &str, is_zh: bool) -> &'static str {
+    match risk {
+        "destructive" => {
+            if is_zh {
+                "\u{26A0} 高危破坏拦截"
+            } else {
+                "\u{26A0} DESTRUCTIVE"
+            }
+        }
+        "credential_access" => {
+            if is_zh {
+                "\u{1F510} 敏感凭证审批"
+            } else {
+                "\u{1F510} CREDENTIAL"
+            }
+        }
+        "financial" => {
+            if is_zh {
+                "\u{1F4B3} 资金操作审批"
+            } else {
+                "\u{1F4B3} FINANCIAL"
+            }
+        }
+        "external_side_effect" => {
+            if is_zh {
+                "\u{1F310} 外部发布审批"
+            } else {
+                "\u{1F310} EXTERNAL"
+            }
+        }
+        _ => {
+            if is_zh {
+                "\u{26A0} AI 操作审批"
+            } else {
+                "\u{26A0} AI APPROVAL"
+            }
+        }
+    }
+}
+
 /// Which decision a typed character means, if any.
 ///
 /// Enter and Escape arrive as named keys and are handled beside this; the
@@ -126,6 +170,7 @@ pub fn decision_for(text: &str) -> Option<unterm_mcp::handler::ConfirmationDecis
 
 /// Which decision a mouse click at `column` (0-based monospace column from the
 /// start of `line`) hits on the confirmation banner, if any.
+#[allow(dead_code)]
 pub fn decision_at_column(
     line: &str,
     column: usize,

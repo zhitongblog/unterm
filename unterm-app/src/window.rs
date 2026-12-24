@@ -1152,6 +1152,9 @@ impl WindowState {
             font,
             chrome_font,
             drawn_confirmation: None,
+            last_focused_confirmation: None,
+            confirm_card_rect: None,
+            confirm_hitboxes: Vec::new(),
             drawn_suggestions: 0,
             startup_first_frame_marked: false,
             startup_terminal_content_marked: false,
@@ -1391,6 +1394,13 @@ struct WindowState {
     /// Which agent-write banner was on screen when we last drew, so one
     /// appearing or being answered is itself a reason to draw again.
     drawn_confirmation: Option<u64>,
+    /// Confirmation id we already auto-switched focus/tab to, so we switch once
+    /// when a new approval arrives without fighting manual user tab switches.
+    last_focused_confirmation: Option<u64>,
+    /// Pixel bounds `(left, top, right, bottom)` of the visible confirmation alert card.
+    confirm_card_rect: Option<(f32, f32, f32, f32)>,
+    /// Clickable button hitboxes on the confirmation alert card.
+    confirm_hitboxes: Vec<((f32, f32, f32, f32), unterm_mcp::handler::ConfirmationDecision)>,
     /// Pending suggestions drawn in the last frame.
     drawn_suggestions: usize,
     /// Startup trace should record only the first presented frame.
@@ -2864,57 +2874,413 @@ impl App {
         self.append_mono(&line, [1.0, 0.94, 0.92, 1.0], (pen, text_top), quads);
     }
 
+    fn confirmation_agent_matches(asking: &str, running: &str) -> bool {
+        let a = asking.trim().to_ascii_lowercase();
+        let r = running.trim().to_ascii_lowercase();
+        if a.is_empty() || r.is_empty() || a == "anonymous" {
+            return false;
+        }
+        if a == r || a.contains(&r) || r.contains(&a) {
+            return true;
+        }
+        fn norm(s: &str) -> &str {
+            if s.contains("claude") {
+                "claude"
+            } else if s.contains("codex") {
+                "codex"
+            } else if s.contains("antigravity") || s == "agy" {
+                "agy"
+            } else if s.contains("gemini") {
+                "gemini"
+            } else if s.contains("opencode") {
+                "opencode"
+            } else if s.contains("kimi") {
+                "kimi"
+            } else if s.contains("qwen") {
+                "qwen"
+            } else if s.contains("cursor") {
+                "cursor"
+            } else if s.contains("windsurf") {
+                "windsurf"
+            } else if s.contains("aider") {
+                "aider"
+            } else {
+                s
+            }
+        }
+        norm(&a) == norm(&r)
+    }
+
+    fn resolve_confirmation_pane(
+        &self,
+        view: &unterm_mcp::handler::ConfirmationView,
+    ) -> Option<usize> {
+        let direct = view.pane_id as usize;
+        if direct != 0 && self.window.tabs.tab_of_pane(direct).is_some() {
+            return Some(direct);
+        }
+        let statuses = unterm_services::cockpit::status::snapshot();
+        // Prefer an agent pane matching `view.agent` that is currently waiting or working.
+        let mut best: Option<(u8, usize)> = None;
+        for st in &statuses {
+            let pid = st.pane_id as usize;
+            if self.window.tabs.tab_of_pane(pid).is_none() {
+                continue;
+            }
+            if !Self::confirmation_agent_matches(&view.agent, &st.agent) {
+                continue;
+            }
+            let rank = match st.state {
+                unterm_services::cockpit::status::AgentState::WaitingForUser => 0,
+                unterm_services::cockpit::status::AgentState::Working => 1,
+                _ => 2,
+            };
+            if best.map(|(r, _)| rank < r).unwrap_or(true) {
+                best = Some((rank, pid));
+            }
+        }
+        best.map(|(_, pid)| pid)
+    }
+
+    fn focus_confirmation_agent(&mut self, view: &unterm_mcp::handler::ConfirmationView) {
+        self.sync_tabs();
+        if let Some(pane_id) = self.resolve_confirmation_pane(view) {
+            if let Some(tab_id) = self.window.tabs.tab_of_pane(pane_id) {
+                self.window.tabs.set_active_tab(tab_id);
+                self.window.tab_id = Some(tab_id);
+                let _ = self.window.tabs.set_active_pane(pane_id);
+                if let Some(live) = self.window.state.as_mut() {
+                    live.session_id = pane_id;
+                }
+                self.resize_panes();
+            }
+        }
+        if let Some(live) = self.window.state.as_ref() {
+            live.window.set_minimized(false);
+            crate::win_chrome::bring_to_front(&live.window);
+            live.window.focus_window();
+            live.window
+                .request_user_attention(Some(winit::window::UserAttentionType::Critical));
+            live.window.request_redraw();
+        }
+        self.window.occluded = false;
+        self.window.quiet_since = None;
+        self.window.drawn_revision = None;
+    }
+
     fn append_confirmation_banner(
         &mut self,
         window_width: f32,
         quads: &mut unterm_render::quads::FrameQuads,
     ) {
+        self.window.confirm_card_rect = None;
+        self.window.confirm_hitboxes.clear();
+
         let Some(view) = unterm_mcp::handler::pending_confirmation_view() else {
             return;
         };
+        let is_zh = unterm_services::i18n::current_locale().starts_with("zh");
         let metrics = self.window.font.metrics();
+        let chrome_metrics = self.window.chrome_font.metrics();
         let height = self.window.state.as_ref().map(|live| live.height).unwrap_or(600) as f32;
-        // Its own strip, laid over the last row rather than taken out
-        // of the grid: a question that reflows the shell underneath it
-        // moves the cursor away from where the program left it, and
-        // every row after that is drawn a line off.
         let pt = self.chrome_pt();
-        let pad = (crate::ui_tokens::STATUS_BAR_VERTICAL_PADDING * pt)
+        let dock_left = self.dock_width(metrics);
+        let avail_width = (window_width - dock_left).max(0.0);
+        if avail_width < 120.0 {
+            return;
+        }
+
+        let margin_x = (14.0 * pt).round().min(avail_width * 0.08);
+        let card_left = dock_left + margin_x;
+        let card_width = (avail_width - margin_x * 2.0).max(120.0);
+        let pad_x = (14.0 * pt).round();
+        let pad_y = (10.0 * pt).round();
+        let row_gap = (8.0 * pt).round();
+        let row1_h = (chrome_metrics.height + 6.0 * pt).round().max(22.0 * pt);
+        let row2_h = (metrics.height.max(chrome_metrics.height) + 10.0 * pt)
             .round()
-            .max(2.0);
-        let bar_height = (metrics.height + pad * 2.0).round().max(1.0);
-        let top = height - bar_height - self.status_bar_height();
-        // Starts where the terminal does. Run full-bleed and it lies across
-        // the dock's own footer controls, leaving "new session" and settings
-        // sliced in half -- and the question belongs to the grid anyway, not
-        // to the strip listing the tabs.
-        let left = self.dock_width(metrics);
-        let strip_width = (window_width - left).max(0.0);
-        let columns = (strip_width / metrics.width.max(1.0)).floor().max(0.0) as usize;
-        // Less the inset the pen starts at, or the last hint runs off the edge.
-        let line = crate::confirm::status_line(
-            &view.agent,
-            &view.method,
-            &view.input_preview,
-            columns.saturating_sub(3),
+            .max(28.0 * pt);
+        let card_height = pad_y * 2.0 + row1_h + row_gap + row2_h;
+        let bottom_gap = (self.status_bar_height().max(10.0 * pt) + 6.0 * pt).round();
+        let card_top = (height - card_height - bottom_gap).max(self.top_bar_height() + 8.0 * pt);
+        let radius = (10.0 * pt).round().max(6.0);
+
+        self.window.confirm_card_rect = Some((
+            card_left,
+            card_top,
+            card_left + card_width,
+            card_top + card_height,
+        ));
+
+        let is_light = self.window.colors.background[0]
+            + self.window.colors.background[1]
+            + self.window.colors.background[2]
+            > 1.5;
+        let is_high_risk = matches!(
+            view.risk.as_str(),
+            "destructive" | "financial" | "credential_access"
         );
 
-        // Inverted, so the row cannot be mistaken for the facts it replaces.
-        let foreground = self.window.colors.foreground;
-        let background = self.window.colors.background;
+        let accent: [f32; 4] = if is_high_risk {
+            [0.96, 0.36, 0.24, 1.0] // Vivid coral-ember for nuclear/high risk
+        } else {
+            [0.96, 0.62, 0.07, 1.0] // Vivid amber for general approval
+        };
+        let glow_outer: [f32; 4] = [accent[0], accent[1], accent[2], 0.34];
+        let card_bg: [f32; 4] = if is_light {
+            [1.0, 0.96, 0.90, 0.99]
+        } else {
+            [0.14, 0.08, 0.05, 0.98]
+        };
+        let cmd_bg: [f32; 4] = if is_light {
+            [0.96, 0.90, 0.82, 1.0]
+        } else {
+            [0.07, 0.05, 0.04, 0.96]
+        };
+        let primary_ink: [f32; 4] = if is_light {
+            [0.14, 0.08, 0.04, 1.0]
+        } else {
+            [0.99, 0.96, 0.92, 1.0]
+        };
+        let muted_ink: [f32; 4] = if is_light {
+            [0.42, 0.28, 0.16, 1.0]
+        } else {
+            [0.94, 0.78, 0.58, 1.0]
+        };
+
+        // Soft outer glow + bright 2px ember border + solid high-contrast card.
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            card_left - 4.0,
+            card_top - 4.0,
+            card_width + 8.0,
+            card_height + 8.0,
+            radius + 4.0,
+            glow_outer,
+        ));
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            card_left - 2.0,
+            card_top - 2.0,
+            card_width + 4.0,
+            card_height + 4.0,
+            radius + 2.0,
+            accent,
+        ));
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            card_left,
+            card_top,
+            card_width,
+            card_height,
+            radius,
+            card_bg,
+        ));
+        // Bold left accent stripe so the eye snaps to it immediately.
+        let stripe_w = (5.0 * pt).round().max(4.0);
         quads.backgrounds.push(unterm_render::quads::Quad {
-            left,
-            top,
-            width: strip_width,
-            height: bar_height,
-            color: foreground,
+            left: card_left + 1.0,
+            top: card_top + radius * 0.5,
+            width: stripe_w,
+            height: (card_height - radius).max(8.0),
+            color: accent,
         });
-        let text_top = top
-            + ((bar_height - metrics.height) / 2.0
-                + crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt)
-                .max(0.0);
-        let pen = left + (crate::ui_tokens::CHROME_PANEL_INSET * pt).round();
-        self.append_mono(&line, background, (pen, text_top), quads);
+
+        let content_left = card_left + stripe_w + pad_x;
+        let content_right = card_left + card_width - pad_x;
+        let row1_top = card_top + pad_y;
+        let row2_top = row1_top + row1_h + row_gap;
+        let baseline_nudge = crate::ui_tokens::CHROME_TEXT_BASELINE_NUDGE * pt;
+
+        // --- Row 1: Risk Badge Pill + Agent & Target Tab/Pane Identity + Pending Count ---
+        let badge_text = crate::confirm::risk_badge_label(&view.risk, is_zh);
+        let badge_pad_x = (8.0 * pt).round();
+        let badge_w = (self.chrome_width(badge_text) + badge_pad_x * 2.0).round();
+        let badge_h = (chrome_metrics.height + 4.0 * pt).round();
+        let badge_top = row1_top + ((row1_h - badge_h) / 2.0).max(0.0);
+        quads.backgrounds.extend(unterm_render::rounded::panel(
+            content_left,
+            badge_top,
+            badge_w,
+            badge_h,
+            (badge_h / 2.0).min(6.0 * pt),
+            accent,
+        ));
+        let badge_text_top =
+            badge_top + ((badge_h - chrome_metrics.height) / 2.0 + baseline_nudge).max(0.0);
+        self.append_chrome(
+            badge_text,
+            [1.0, 1.0, 1.0, 1.0],
+            (content_left + badge_pad_x, badge_text_top),
+            quads,
+        );
+
+        // Identify which agent & pane/tab this prompt belongs to.
+        let target_pane = self
+            .resolve_confirmation_pane(&view)
+            .unwrap_or(view.pane_id as usize);
+        let location = if target_pane != 0 {
+            let tab_num = self
+                .window
+                .tabs
+                .tab_of_pane(target_pane)
+                .and_then(|tid| {
+                    self.window
+                        .tabs
+                        .tab_ids()
+                        .iter()
+                        .position(|&t| t == tid)
+                        .map(|idx| idx + 1)
+                });
+            let facts = crate::statsbar::known_facts(target_pane);
+            let pane_label = if !facts.title.trim().is_empty() {
+                Some(facts.title)
+            } else if !facts.agent.trim().is_empty() {
+                Some(facts.agent)
+            } else {
+                None
+            };
+            match (tab_num, pane_label) {
+                (Some(n), Some(label)) => {
+                    if is_zh {
+                        format!("已切至 Tab {n}「{label}」#{target_pane}")
+                    } else {
+                        format!("Switched to Tab {n} · {label} #{target_pane}")
+                    }
+                }
+                (Some(n), None) => {
+                    if is_zh {
+                        format!("已切至 Tab {n} · Pane #{target_pane}")
+                    } else {
+                        format!("Switched to Tab {n} · Pane #{target_pane}")
+                    }
+                }
+                _ => format!("Pane #{target_pane}"),
+            }
+        } else if is_zh {
+            "外部 Agent 请求".to_string()
+        } else {
+            "External Agent Request".to_string()
+        };
+
+        let pending_total = unterm_mcp::handler::pending_confirmation_count();
+        let queue_label = if pending_total > 1 {
+            if is_zh {
+                format!("待审批 1/{pending_total}")
+            } else {
+                format!("1/{pending_total} pending")
+            }
+        } else {
+            String::new()
+        };
+        let queue_text_w = if queue_label.is_empty() {
+            0.0
+        } else {
+            self.chrome_width(&queue_label)
+        };
+        let queue_w = if queue_label.is_empty() {
+            0.0
+        } else {
+            queue_text_w + 10.0 * pt
+        };
+        if !queue_label.is_empty() {
+            let q_top =
+                row1_top + ((row1_h - chrome_metrics.height) / 2.0 + baseline_nudge).max(0.0);
+            self.append_chrome(
+                &queue_label,
+                accent,
+                (content_right - queue_text_w, q_top),
+                quads,
+            );
+        }
+
+        let agent_header = format!(
+            "\u{1F916} {}  ·  {}  ({})",
+            view.agent, location, view.method
+        );
+        let header_left = content_left + badge_w + (10.0 * pt).round();
+        let header_max_w = (content_right - queue_w - header_left).max(40.0);
+        let header_max_chars = (header_max_w / (chrome_metrics.width.max(6.0))).floor().max(8.0) as usize;
+        let header_clipped = crate::statusbar::middle(&agent_header, header_max_chars);
+        let header_top =
+            row1_top + ((row1_h - chrome_metrics.height) / 2.0 + baseline_nudge).max(0.0);
+        self.append_chrome(&header_clipped, primary_ink, (header_left, header_top), quads);
+
+        // --- Row 2: Action Pill Buttons (Right) + Highlighted Command Preview (Left) ---
+        use unterm_mcp::handler::ConfirmationDecision;
+        let buttons: [(&str, [f32; 4], ConfirmationDecision); 3] = if is_zh {
+            [
+                ("Enter 允许", [0.09, 0.64, 0.45, 1.0], ConfirmationDecision::Allow),
+                ("A 本会话自动批", [0.85, 0.48, 0.05, 1.0], ConfirmationDecision::AlwaysAllow),
+                ("Esc 拒绝", [0.82, 0.22, 0.22, 1.0], ConfirmationDecision::Block),
+            ]
+        } else {
+            [
+                ("Enter Allow", [0.09, 0.64, 0.45, 1.0], ConfirmationDecision::Allow),
+                ("A Auto (session)", [0.85, 0.48, 0.05, 1.0], ConfirmationDecision::AlwaysAllow),
+                ("Esc Refuse", [0.82, 0.22, 0.22, 1.0], ConfirmationDecision::Block),
+            ]
+        };
+        let btn_pad_x = (10.0 * pt).round();
+        let btn_gap = (7.0 * pt).round();
+        let btn_h = (chrome_metrics.height + 8.0 * pt).round().min(row2_h);
+        let btn_top = row2_top + ((row2_h - btn_h) / 2.0).max(0.0);
+        let btn_widths: Vec<f32> = buttons
+            .iter()
+            .map(|(label, _, _)| (self.chrome_width(label) + btn_pad_x * 2.0).round())
+            .collect();
+        let total_btns_w: f32 =
+            btn_widths.iter().sum::<f32>() + btn_gap * (buttons.len().saturating_sub(1) as f32);
+
+        let mut btn_x = (content_right - total_btns_w).max(content_left);
+        let btns_start_x = btn_x;
+        for ((label, bg, decision), bw) in buttons.iter().zip(btn_widths.iter()) {
+            quads.backgrounds.extend(unterm_render::rounded::panel(
+                btn_x,
+                btn_top,
+                *bw,
+                btn_h,
+                (6.0 * pt).round(),
+                *bg,
+            ));
+            let label_top =
+                btn_top + ((btn_h - chrome_metrics.height) / 2.0 + baseline_nudge).max(0.0);
+            self.append_chrome(
+                label,
+                [1.0, 1.0, 1.0, 1.0],
+                (btn_x + btn_pad_x, label_top),
+                quads,
+            );
+            self.window
+                .confirm_hitboxes
+                .push(((btn_x, btn_top, btn_x + *bw, btn_top + btn_h), *decision));
+            btn_x += *bw + btn_gap;
+        }
+
+        // Highlighted monospace command preview box on the left of row 2.
+        let cmd_right = (btns_start_x - (10.0 * pt).round()).max(content_left);
+        let cmd_w = (cmd_right - content_left).max(0.0);
+        if cmd_w > 32.0 {
+            quads.backgrounds.extend(unterm_render::rounded::panel(
+                content_left,
+                row2_top,
+                cmd_w,
+                row2_h,
+                (6.0 * pt).round(),
+                cmd_bg,
+            ));
+            let cmd_pad = (8.0 * pt).round();
+            let max_cols = ((cmd_w - cmd_pad * 2.0) / metrics.width.max(1.0))
+                .floor()
+                .max(4.0) as usize;
+            let preview_clean = view.input_preview.trim();
+            let preview_clipped = crate::statusbar::middle(preview_clean, max_cols);
+            let cmd_text_top =
+                row2_top + ((row2_h - metrics.height) / 2.0 + baseline_nudge).max(0.0);
+            self.append_mono(
+                &preview_clipped,
+                muted_ink,
+                (content_left + cmd_pad, cmd_text_top),
+                quads,
+            );
+        }
     }
 
     fn append_status_bar(
@@ -10056,46 +10422,28 @@ impl App {
         None
     }
 
-    /// A press on the confirmation banner strip when a prompt is waiting.
-    /// Returns true whenever the press landed on the strip so it never leaks
-    /// into the terminal underneath; clicking one of the three action labels
+    /// A press on the confirmation alert card when a prompt is waiting.
+    /// Returns true whenever the press landed inside the card so it never leaks
+    /// into the terminal underneath; clicking one of the three pill buttons
     /// resolves the confirmation immediately.
     fn click_confirmation_banner(&mut self) -> bool {
         let Some(view) = unterm_mcp::handler::pending_confirmation_view() else {
             return false;
         };
-        let Some(live) = self.window.state.as_ref() else {
+        let Some((left, top, right, bottom)) = self.window.confirm_card_rect else {
             return false;
         };
-        let window_width = live.width as f32;
-        let height = live.height as f32;
-        let metrics = self.window.font.metrics();
-        let pt = self.chrome_pt();
-        let pad = (crate::ui_tokens::STATUS_BAR_VERTICAL_PADDING * pt)
-            .round()
-            .max(2.0);
-        let bar_height = (metrics.height + pad * 2.0).round().max(1.0);
-        let top = height - bar_height - self.status_bar_height();
-        let left = self.dock_width(metrics);
-        if self.window.pointer.0 < left
-            || self.window.pointer.1 < top
-            || self.window.pointer.1 >= top + bar_height
-        {
+        let (px, py) = self.window.pointer;
+        if px < left || px > right || py < top || py > bottom {
             return false;
         }
-        let strip_width = (window_width - left).max(0.0);
-        let columns = (strip_width / metrics.width.max(1.0)).floor().max(0.0) as usize;
-        let line = crate::confirm::status_line(
-            &view.agent,
-            &view.method,
-            &view.input_preview,
-            columns.saturating_sub(3),
-        );
-        let pen = left + (crate::ui_tokens::CHROME_PANEL_INSET * pt).round();
-        let col = ((self.window.pointer.0 - pen) / metrics.width.max(1.0))
-            .floor()
-            .max(0.0) as usize;
-        if let Some(decision) = crate::confirm::decision_at_column(&line, col) {
+        if let Some((_, decision)) = self
+            .window
+            .confirm_hitboxes
+            .iter()
+            .find(|((l, t, r, b), _)| px >= *l && px <= *r && py >= *t && py <= *b)
+            .copied()
+        {
             unterm_mcp::handler::resolve_confirmation(view.id, decision);
             if let Some(live) = self.window.state.as_ref() {
                 live.window.request_redraw();
@@ -12461,25 +12809,25 @@ impl App {
         };
         let entries = vec![
             item(
-                Autonomy::Cautious,
-                "保守模式 · 写操作与命令执行前均需审批",
-                "Ask before file writes and shell commands",
-            ),
-            item(
                 Autonomy::Balanced,
-                "平衡模式 (推荐) · 普通读写放行，高危破坏操作拦截",
-                "Recommended · Allow safe work, gate destructive actions",
+                "智能自动批准 (默认开 · 推荐) · 日常开发自动放行，仅拦截删根目录/强推/凭证/付款等红线",
+                "Smart Auto-Approve (Default ON) · Auto-approve daily dev, gate only catastrophic red lines",
             ),
             item(
                 Autonomy::Autonomous,
-                "全自主模式 · 自动放行，适合沙盒或无人值守任务",
-                "Auto-approve all tool calls for unattended runs",
+                "全部自动放行 · 所有命令自动批准并记入审计日志，适合沙盒或无人值守",
+                "Full Auto · Auto-approve all shell commands & tools for unattended runs",
+            ),
+            item(
+                Autonomy::Cautious,
+                "严格审批 · 写文件与执行命令前均弹窗确认",
+                "Strict · Ask before file writes and shell commands",
             ),
         ];
         let title = if is_zh {
-            "AI 自主权与安全防线级别 (Autonomy Level)".to_string()
+            "AI 自动批准与安全防线 (Auto-Approve & Autonomy)".to_string()
         } else {
-            "AI Autonomy & Safety Guardrail Level".to_string()
+            "AI Auto-Approve & Safety Guardrail Level".to_string()
         };
         self.open_named_palette(entries, title);
     }
@@ -12491,12 +12839,23 @@ impl App {
         };
         let mut settings = unterm_settings::run_settings();
         settings.autonomy = autonomy;
+        settings.auto_approve = !matches!(autonomy, unterm_services::tool_risk::Autonomy::Cautious);
         if let Err(err) = unterm_settings::set_run_settings(settings) {
             self.show_notice(format!("Failed to save autonomy: {err}"));
             return;
         }
         self.show_notice(if is_zh {
-            format!("\u{2713} AI 安全级别已切换为: {}", autonomy.label())
+            match autonomy {
+                unterm_services::tool_risk::Autonomy::Balanced => {
+                    "\u{2713} AI 自动批准已开启：智能自动批准（仅拦截高危红线）".to_string()
+                }
+                unterm_services::tool_risk::Autonomy::Autonomous => {
+                    "\u{2713} AI 自动批准已切换为：全部自动放行（无弹窗）".to_string()
+                }
+                unterm_services::tool_risk::Autonomy::Cautious => {
+                    "\u{2713} AI 自动批准已关闭：严格审批模式".to_string()
+                }
+            }
         } else {
             format!("\u{2713} AI Autonomy set to: {}", autonomy.label())
         });
@@ -17660,6 +18019,16 @@ impl App {
                 self.window.quiet_since = None;
                 self.window.drawn_revision = None;
             }
+        }
+        if let Some(view) = unterm_mcp::handler::pending_confirmation_view() {
+            if self.window.last_focused_confirmation != Some(view.id) {
+                self.window.last_focused_confirmation = Some(view.id);
+                self.focus_confirmation_agent(&view);
+            }
+        } else {
+            self.window.last_focused_confirmation = None;
+            self.window.confirm_card_rect = None;
+            self.window.confirm_hitboxes.clear();
         }
         if self.window.occluded
             && self.window.drawn_confirmation

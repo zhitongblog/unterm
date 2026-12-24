@@ -74,6 +74,11 @@ pub struct RunSettings {
     /// `unterm_services::tool_risk`).
     #[serde(default)]
     pub autonomy: Autonomy,
+    /// Smart Auto-Approve (default ON): lets everyday dev commands flow
+    /// unasked while still prompting on catastrophic red lines (root/home
+    /// deletion, force push, disk format, credentials, payments).
+    #[serde(default = "yes")]
+    pub auto_approve: bool,
     /// The Unzoo Browser profile the agents browse in. Empty: their own
     /// (`browser::RESERVED_PROFILE`).
     #[serde(default)]
@@ -91,6 +96,7 @@ impl Default for RunSettings {
             cwd: String::new(),
             governed: true,
             autonomy: Autonomy::default(),
+            auto_approve: true,
             browser_profile: String::new(),
         }
     }
@@ -2868,6 +2874,7 @@ mod tests {
             cwd: dir.path().display().to_string(),
             governed: false,
             autonomy: Autonomy::Cautious,
+            auto_approve: true,
             browser_profile: String::new(),
         })
         .unwrap();

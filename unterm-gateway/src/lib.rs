@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 
 mod command;
-pub use command::command_risk;
+pub use command::{command_risk, is_catastrophic_command};
 
 /// How much damage an action can do if it turns out to be a mistake.
 ///

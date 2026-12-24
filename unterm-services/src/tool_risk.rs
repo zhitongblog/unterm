@@ -80,6 +80,43 @@ impl Autonomy {
             Self::Autonomous => risk < Risk::CredentialAccess,
         }
     }
+
+    /// Context-aware gate used when Smart Auto-Approve (`smart_auto_approve`,
+    /// enabled by default) is active.
+    ///
+    /// - `Cautious`: always asks before writes and shell commands (`Read` only).
+    /// - `Balanced` + `smart_auto_approve`: auto-approves everyday development
+    ///   work (reads, edits, shell commands, ordinary `git push`/`ssh`/`curl`/
+    ///   package installs, workspace `rm`/`kill`/`git reset`) and ONLY prompts
+    ///   on genuine red lines: `Financial`, `CredentialAccess`, non-command
+    ///   destructive governance actions (`agent.trust`, `session.destroy`, etc.),
+    ///   or catastrophic shell commands (`is_catastrophic_command`).
+    /// - `Autonomous` + `smart_auto_approve`: auto-approves all shell commands
+    ///   and workspace/external tool calls, keeping only `Financial`,
+    ///   `CredentialAccess`, and governance MCP actions gated.
+    pub fn allows_command(self, risk: Risk, command: Option<&str>, smart_auto_approve: bool) -> bool {
+        if !smart_auto_approve {
+            return self.allows(risk);
+        }
+        match self {
+            Self::Cautious => risk == Risk::Read,
+            Self::Balanced => match risk {
+                Risk::Read | Risk::LocalMutation | Risk::Exec => true,
+                Risk::ExternalSideEffect => !command.is_some_and(unterm_gateway::is_catastrophic_command),
+                Risk::Destructive => {
+                    command.is_some_and(|cmd| !unterm_gateway::is_catastrophic_command(cmd))
+                }
+                Risk::CredentialAccess | Risk::Financial => false,
+            },
+            Self::Autonomous => match risk {
+                Risk::Read | Risk::LocalMutation | Risk::Exec | Risk::ExternalSideEffect => true,
+                // Shell commands run unattended; non-command governance/destruction
+                // (e.g. agent.trust, session.destroy) and secrets/money stay gated.
+                Risk::Destructive => command.is_some(),
+                Risk::CredentialAccess | Risk::Financial => false,
+            },
+        }
+    }
 }
 
 /// A CLI's built-in tool for putting a question to the user (Claude Code's
@@ -708,6 +745,20 @@ mod tests {
         assert_eq!(Autonomy::default(), Autonomy::Balanced);
         assert_eq!(Autonomy::parse("Autonomous"), Some(Autonomy::Autonomous));
         assert_eq!(Autonomy::parse("yolo"), None);
+
+        // Smart Auto-Approve (default ON) under Balanced lets daily dev flow
+        // while keeping nuclear red lines, credentials, money, and governance gated.
+        assert!(Autonomy::Balanced.allows_command(Risk::ExternalSideEffect, Some("git push origin main"), true));
+        assert!(Autonomy::Balanced.allows_command(Risk::Destructive, Some("rm -rf dist"), true));
+        assert!(Autonomy::Balanced.allows_command(Risk::Destructive, Some("kill -9 1234"), true));
+        assert!(!Autonomy::Balanced.allows_command(Risk::Destructive, Some("rm -rf /"), true));
+        assert!(!Autonomy::Balanced.allows_command(Risk::Destructive, Some("git push --force origin main"), true));
+        assert!(!Autonomy::Balanced.allows_command(Risk::ExternalSideEffect, Some("npm publish"), true));
+        assert!(!Autonomy::Balanced.allows_command(Risk::Destructive, None, true));
+        assert!(!Autonomy::Balanced.allows_command(Risk::CredentialAccess, Some("echo hi"), true));
+        assert!(!Autonomy::Balanced.allows_command(Risk::Financial, Some("echo hi"), true));
+        assert!(!Autonomy::Cautious.allows_command(Risk::Exec, Some("cargo test"), true));
+        assert!(Autonomy::Autonomous.allows_command(Risk::Destructive, Some("git push --force"), true));
     }
 
     #[test]
