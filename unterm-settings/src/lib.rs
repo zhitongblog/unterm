@@ -11,6 +11,7 @@ pub mod api_agent;
 mod browser;
 pub mod clients;
 mod console_tasks;
+mod dev_work;
 pub mod tell_rules;
 pub use console_tasks::{run_settings, set_run_settings, RunSettings};
 mod console_watch;
@@ -28,7 +29,7 @@ mod agent_models;
 /// in progress, or a scheduled task that is not paused. A Core started by a
 /// window outlives its windows while this holds.
 pub fn console_has_work() -> bool {
-    console_tasks::has_work().unwrap_or(false)
+    console_tasks::has_work().unwrap_or(false) || dev_work::has_work()
 }
 mod agents;
 mod assets;
