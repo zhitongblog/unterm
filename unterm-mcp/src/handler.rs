@@ -6008,6 +6008,22 @@ impl McpHandler {
         //
         // Central on purpose: a per-method check is one somebody forgets to
         // add to the next destructive method, and the failure is silent.
+        // `agent.trust` / `agent.untrust` are unconditionally refused for
+        // self-identified external agents. Reject before `gate_risky` so
+        // callers cannot trigger a pointless Destructive confirmation banner
+        // that would still be refused even if the user clicked Allow.
+        if matches!(method, "agent.trust" | "agent.untrust")
+            && !crate::approvals::is_internal(ctx)
+            && current_agent_label() != "anonymous"
+        {
+            let msg = if method == "agent.trust" {
+                "refused: an agent cannot grant trust to itself; manage trust from Settings or CLI"
+            } else {
+                "refused: an agent cannot modify trust settings; manage trust from Settings or CLI"
+            };
+            self.audit(method, None, &format!("failed: {msg}"));
+            return Err(anyhow!("{msg}"));
+        }
         if let Err(refusal) = self.gate_risky(ctx, method, params) {
             return Err(refusal);
         }
