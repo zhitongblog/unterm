@@ -4,7 +4,7 @@
 
 [![GitHub stars](https://img.shields.io/github/stars/zhitongblog/unterm?style=social)](https://github.com/zhitongblog/unterm/stargazers) [![AtomGit](https://atomgit.com/zhitongblog/unterm/star/badge.svg)](https://atomgit.com/zhitongblog/unterm) [![Latest release](https://img.shields.io/github/v/release/zhitongblog/unterm)](https://github.com/zhitongblog/unterm/releases/latest) [![AtomGit 镜像](https://img.shields.io/badge/中国镜像-atomgit.com%2Fzhitongblog%2Funterm-e60012.svg)](https://atomgit.com/zhitongblog/unterm) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
-[**Download `v0.76.5`**](https://github.com/zhitongblog/unterm/releases/latest) · 🪞 [**AtomGit 国内高速直链**](https://atomgit.com/zhitongblog/unterm/releases/tag/v0.76.5) · [**Website (16 Languages)**](https://unterm.app) · [**v0.76.0 Deep Dive**](https://unterm.app/blog/agent-runtime-v076) · [**For Claude Code**](https://unterm.app/for/claude-code) · [**For Codex**](https://unterm.app/for/codex) · [**Docs**](https://unterm.app/docs/)
+[**Download `v0.76.6`**](https://github.com/zhitongblog/unterm/releases/latest) · 🪞 [**AtomGit 国内高速直链**](https://atomgit.com/zhitongblog/unterm/releases/tag/v0.76.6) · [**Website (16 Languages)**](https://unterm.app) · [**v0.76.0 Deep Dive**](https://unterm.app/blog/agent-runtime-v076) · [**For Claude Code**](https://unterm.app/for/claude-code) · [**For Codex**](https://unterm.app/for/codex) · [**Docs**](https://unterm.app/docs/)
 
 ![Agent Cockpit: three agents working, the Inbox surfaces the one that needs you, Enter jumps to it](assets/demo/agent-cockpit.gif)
 
@@ -89,12 +89,12 @@ Full docs: [unterm.app/docs/agent-cockpit](https://unterm.app/docs/agent-cockpit
 Pre-built artifacts are published on GitHub Releases and mirrored on AtomGit (for fast direct downloads in mainland China):
 
 - **Global (GitHub Releases)**: https://github.com/zhitongblog/unterm/releases/latest
-- **中国大陆高速下载 (AtomGit 镜像 / 免登录直链 `v0.76.5`)**: https://atomgit.com/zhitongblog/unterm/releases/tag/v0.76.5
-  - **macOS (Universal arm64+x86_64)**: [Unterm-macos-v0.76.5.dmg](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/Unterm-macos-v0.76.5.dmg)
-  - **Windows x64**: [Unterm-0.76.5-x64.msi](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/Unterm-0.76.5-x64.msi) · [Unterm-windows-x64-v0.76.5.zip](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/Unterm-windows-x64-v0.76.5.zip)
-  - **Windows ARM64**: [Unterm-0.76.5-arm64.msi](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/Unterm-0.76.5-arm64.msi) · [Unterm-windows-arm64-v0.76.5.zip](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/Unterm-windows-arm64-v0.76.5.zip)
-  - **Linux x86_64**: [unterm-v0.76.5.deb](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/unterm-v0.76.5.deb) · [Unterm-v0.76.5-x86_64.AppImage](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/Unterm-v0.76.5-x86_64.AppImage)
-  - **Linux ARM64**: [unterm-v0.76.5.arm64.deb](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/unterm-v0.76.5.arm64.deb) · [Unterm-v0.76.5-aarch64.AppImage](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.5/Unterm-v0.76.5-aarch64.AppImage)
+- **中国大陆高速下载 (AtomGit 镜像 / 免登录直链 `v0.76.6`)**: https://atomgit.com/zhitongblog/unterm/releases/tag/v0.76.6
+  - **macOS (Universal arm64+x86_64)**: [Unterm-macos-v0.76.6.dmg](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/Unterm-macos-v0.76.6.dmg)
+  - **Windows x64**: [Unterm-0.76.6-x64.msi](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/Unterm-0.76.6-x64.msi) · [Unterm-windows-x64-v0.76.6.zip](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/Unterm-windows-x64-v0.76.6.zip)
+  - **Windows ARM64**: [Unterm-0.76.6-arm64.msi](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/Unterm-0.76.6-arm64.msi) · [Unterm-windows-arm64-v0.76.6.zip](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/Unterm-windows-arm64-v0.76.6.zip)
+  - **Linux x86_64**: [unterm-v0.76.6.deb](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/unterm-v0.76.6.deb) · [Unterm-v0.76.6-x86_64.AppImage](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/Unterm-v0.76.6-x86_64.AppImage)
+  - **Linux ARM64**: [unterm-v0.76.6.arm64.deb](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/unterm-v0.76.6.arm64.deb) · [Unterm-v0.76.6-aarch64.AppImage](https://atomgit.com/zhitongblog/unterm/releases/download/v0.76.6/Unterm-v0.76.6-aarch64.AppImage)
 
 | Platform | Artifact                                                    |
 | -------- | ----------------------------------------------------------- |

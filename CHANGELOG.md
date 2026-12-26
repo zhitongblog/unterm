@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.76.6 — 2026-12-26
+
+### Fixed
+
+- **Eliminate Repeated High-Risk Approval Prompts From External `agent.trust` / `agent.untrust` Calls (`unterm-mcp/src/handler.rs`).**
+  - Refuses `agent.trust` and `agent.untrust` from self-identified external MCP clients *before* entering `gate_risky`, logging the refusal to the audit trail instead of popping up a pointless `Risk::Destructive` confirmation card that would still be rejected even after the user clicked Allow (preventing background polling clients from triggering minute-by-minute approval storms).
+
 ## v0.76.5 — 2026-12-26
 
 ### Fixed
