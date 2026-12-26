@@ -8671,22 +8671,26 @@ impl App {
         }
         unterm_services::ghost_text::cancel_input(session_id as u64);
         self.window.preedit = crate::ime::Preedit::default();
+        self.window.active_selection = None;
         let facts = crate::statsbar::known_facts(session_id);
         let shell_type = unterm_engine::SessionEngine::shell(&self.engine, session_id)
             .ok()
             .map(|s| s.shell_type)
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let is_plain_win_shell = facts.agent_id.is_none()
+        let is_plain_win_shell = !is_ai_cli_pane(&facts)
             && (shell_type.contains("powershell")
                 || shell_type.contains("pwsh")
                 || shell_type == "cmd");
-        let seq = if is_plain_win_shell {
-            "\x1b"
-        } else {
-            "\x15\x0b"
-        };
-        let _ = self.engine.write_input(session_id, seq);
+        let modes = self.engine.pane_modes(session_id).unwrap_or_default();
+        let screen_rows = self
+            .engine
+            .styled_screen(session_id)
+            .ok()
+            .map(|s| s.lines.len())
+            .unwrap_or(24);
+        let seq = build_clear_input_sequence(is_plain_win_shell, modes, screen_rows);
+        let _ = self.engine.write_input(session_id, &seq);
         let is_zh = unterm_services::i18n::current_locale().starts_with("zh");
         self.show_notice(if is_zh {
             "\u{2713} 已清除输入框内容".to_string()
@@ -18745,7 +18749,15 @@ impl ApplicationHandler for App {
                         self.window.drawn_revision = None;
                     }
                     Ime::Commit(text) => {
-                        self.commit_ime_text(&text);
+                        let suppressed = self.window.state.as_ref().is_some_and(|live| {
+                            crate::win_chrome::should_suppress_winit_ime_commit(&live.window, &text)
+                        });
+                        if suppressed {
+                            self.window.preedit = crate::ime::Preedit::default();
+                            self.window.drawn_revision = None;
+                        } else {
+                            self.commit_ime_text(&text);
+                        }
                     }
                     Ime::Enabled => self.place_ime_candidates(),
                     Ime::Disabled => {
@@ -22606,9 +22618,140 @@ pub(crate) fn fallback_ascii_for_windows_vkey(
     Some(winit::keyboard::SmolStr::from(ch.encode_utf8(&mut buf)))
 }
 
+pub(crate) fn is_ai_cli_pane(facts: &crate::statsbar::Facts) -> bool {
+    if facts.agent_id.is_some() {
+        return true;
+    }
+    let title = facts.title.to_ascii_lowercase();
+    let proc_name = facts.process.to_ascii_lowercase();
+    const KNOWN: &[&str] = &[
+        "agy",
+        "antigravity",
+        "claude",
+        "codex",
+        "gemini",
+        "opencode",
+        "aider",
+        "cursor",
+    ];
+    KNOWN
+        .iter()
+        .any(|k| title.contains(k) || proc_name.contains(k))
+}
+
+/// Build the PTY keystroke sequence that clears the entire (possibly
+/// multi-line) active input buffer without sending `Ctrl+C` (which would abort
+/// running commands or streaming AI responses) or `Ctrl+D` (which exits an
+/// empty shell).
+pub(crate) fn build_clear_input_sequence(
+    is_plain_win_shell: bool,
+    modes: unterm_engine::PaneModesSnapshot,
+    screen_rows: usize,
+) -> String {
+    if is_plain_win_shell {
+        // PSReadLine (`RevertLine`) and `cmd.exe` both clear the entire
+        // (including multi-line) input buffer on a single Escape.
+        return "\x1b".to_string();
+    }
+    let kb_modes = key_encoding::KeyboardModes {
+        kitty: modes.kitty_keyboard,
+        modify_other_keys: modes.modify_other_keys,
+    };
+    let ctrl_e = key_encoding::encode_key_with(
+        termwiz::input::KeyCode::Char('e'),
+        termwiz::input::Modifiers::CTRL,
+        kb_modes,
+    )
+    .unwrap_or_else(|| "\x05".to_string());
+    let ctrl_k = key_encoding::encode_key_with(
+        termwiz::input::KeyCode::Char('k'),
+        termwiz::input::Modifiers::CTRL,
+        kb_modes,
+    )
+    .unwrap_or_else(|| "\x0b".to_string());
+    let ctrl_u = key_encoding::encode_key_with(
+        termwiz::input::KeyCode::Char('u'),
+        termwiz::input::Modifiers::CTRL,
+        kb_modes,
+    )
+    .unwrap_or_else(|| "\x15".to_string());
+    let down = if modes.application_cursor_keys {
+        "\x1bOB"
+    } else {
+        "\x1b[B"
+    };
+
+    // Sweep enough rows to clear every visible line of a multi-line prompt
+    // (hard `\n` newlines as well as soft-wrapped TUI visual rows) regardless
+    // of whether the cursor starts on the top, middle, or bottom line:
+    // 1. Move down to the bottom line of the input buffer (no-op at bottom).
+    // 2. Jump to end-of-line (`Ctrl+E`) and kill any remaining trailing lines
+    //    (`Ctrl+K` repeated) for editors where Down does not cross soft wraps.
+    // 3. Repeatedly kill the current line (`Ctrl+U`) and backspace across the
+    //    preceding newline/wrap (`\x7f`), finishing with a final `Ctrl+K` sweep.
+    let sweep = screen_rows.clamp(12, 48);
+    let mut seq = String::with_capacity(
+        sweep * (down.len() + ctrl_k.len() + ctrl_u.len() + 1) + ctrl_e.len() + ctrl_k.len(),
+    );
+    for _ in 0..sweep {
+        seq.push_str(down);
+    }
+    seq.push_str(&ctrl_e);
+    for _ in 0..sweep {
+        seq.push_str(&ctrl_k);
+    }
+    for _ in 0..sweep {
+        seq.push_str(&ctrl_u);
+        seq.push('\x7f');
+    }
+    seq.push_str(&ctrl_k);
+    seq
+}
+
 #[cfg(test)]
 mod ime_tests {
     use super::*;
+
+    #[test]
+    fn clear_input_sequence_uses_escape_for_plain_windows_shells() {
+        let seq = build_clear_input_sequence(true, unterm_engine::PaneModesSnapshot::default(), 30);
+        assert_eq!(seq, "\x1b");
+    }
+
+    #[test]
+    fn clear_input_sequence_sweeps_multiline_and_respects_terminal_modes() {
+        let legacy = build_clear_input_sequence(false, unterm_engine::PaneModesSnapshot::default(), 24);
+        assert_eq!(legacy.matches("\x1b[B").count(), 24);
+        assert!(legacy.contains("\x05"));
+        assert_eq!(legacy.matches("\x15\x7f").count(), 24);
+        assert!(!legacy.contains('\x03'), "must never send Ctrl+C");
+        assert!(!legacy.contains('\x04'), "must never send Ctrl+D");
+        assert!(!legacy.contains("\x1b[3~"), "must not send Delete (prints ~ in bare zsh)");
+
+        let mut modes = unterm_engine::PaneModesSnapshot::default();
+        modes.application_cursor_keys = true;
+        modes.kitty_keyboard = 1;
+        let kitty = build_clear_input_sequence(false, modes, 80);
+        // Clamped to 48 rows max.
+        assert_eq!(kitty.matches("\x1bOB").count(), 48);
+        assert!(kitty.contains("\x1b[101;5u")); // Ctrl+E under Kitty
+        assert!(kitty.contains("\x1b[107;5u")); // Ctrl+K under Kitty
+        assert_eq!(kitty.matches("\x1b[117;5u\x7f").count(), 48); // Ctrl+U + BS
+    }
+
+    #[test]
+    fn is_ai_cli_pane_detects_agents_even_without_agent_id() {
+        let mut facts = crate::statsbar::Facts::default();
+        assert!(!is_ai_cli_pane(&facts));
+        facts.title = "agy".to_string();
+        assert!(is_ai_cli_pane(&facts));
+        facts.title.clear();
+        facts.process = "claude-code".to_string();
+        assert!(is_ai_cli_pane(&facts));
+        facts.process.clear();
+        facts.agent_id = Some("codex".to_string());
+        assert!(is_ai_cli_pane(&facts));
+    }
 
     #[test]
     fn unidentified_windows_vkey_recovers_ascii_letters_and_digits() {

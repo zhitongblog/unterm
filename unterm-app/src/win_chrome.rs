@@ -101,19 +101,7 @@ mod imp {
         hovered: bool,
         pressed: bool,
         clicked: bool,
-        /// Tracks whether an IME composition is open (`WM_IME_STARTCOMPOSITION`
-        /// .. `WM_IME_ENDCOMPOSITION`) so we can recover `WM_IME_COMPOSITION`
-        /// commits that third-party IMEs (e.g. WeType / Sogou) send outside an
-        /// active composition, which `winit` unconditionally drops.
-        ime_composing: bool,
-        /// Last result string already present when `WM_IME_ENDCOMPOSITION` ran,
-        /// so Korean Hangul IME's trailing `WM_IME_COMPOSITION` is never doubled.
-        last_end_commit: Option<(String, std::time::Instant)>,
-        /// High surrogate waiting for its low surrogate in `WM_IME_CHAR`.
-        pending_ime_high_surrogate: Option<u16>,
-        /// IME commits recovered from `WM_IME_CHAR` or orphan
-        /// `WM_IME_COMPOSITION(GCS_RESULTSTR)` messages dropped by `winit`.
-        recovered_ime_commits: Vec<String>,
+        ime: super::ImeDedupState,
     }
 
     fn captions() -> &'static Mutex<HashMap<isize, Caption>> {
@@ -342,9 +330,25 @@ mod imp {
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&(hwnd as isize))
-                    .map(|caption| std::mem::take(&mut caption.recovered_ime_commits))
+                    .map(|caption| caption.ime.take_recovered())
             })
             .unwrap_or_default()
+    }
+
+    pub fn should_suppress_winit_ime_commit(window: &Window, text: &str) -> bool {
+        hwnd(window)
+            .and_then(|hwnd| {
+                captions()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get_mut(&(hwnd as isize))
+                    .map(|caption| {
+                        caption
+                            .ime
+                            .should_suppress_winit_commit(text, std::time::Instant::now())
+                    })
+            })
+            .unwrap_or(false)
     }
 
     pub fn work_area(window: &Window) -> Option<(i32, i32, u32, u32)> {
@@ -604,13 +608,13 @@ mod imp {
                 0
             }
             winuser::WM_IME_STARTCOMPOSITION => {
+                let start_result = read_imm_result_string(hwnd);
                 if let Some(caption) = captions()
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&key)
                 {
-                    caption.ime_composing = true;
-                    caption.pending_ime_high_surrogate = None;
+                    caption.ime.on_start_composition(start_result);
                 }
                 winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam)
             }
@@ -621,10 +625,9 @@ mod imp {
                     .unwrap_or_else(|e| e.into_inner())
                     .get_mut(&key)
                 {
-                    caption.ime_composing = false;
-                    caption.pending_ime_high_surrogate = None;
-                    caption.last_end_commit =
-                        end_result.map(|text| (text, std::time::Instant::now()));
+                    caption
+                        .ime
+                        .on_end_composition(end_result, std::time::Instant::now());
                 }
                 winapi::um::commctrl::DefSubclassProc(hwnd, message, wparam, lparam)
             }
@@ -633,28 +636,25 @@ mod imp {
                 // `ime_state == ImeState::Disabled` (i.e. when a third-party IME
                 // like WeType / Sogou commits a phrase, cloud candidate, or
                 // long-sentence chunk without a prior `WM_IME_STARTCOMPOSITION`).
-                // Recover that exact commit here without interfering with live
-                // compositions that `winit` already handles.
-                let needs_recovery = (lparam as u32 & GCS_RESULTSTR) != 0
-                    && captions()
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .get(&key)
-                        .is_some_and(|caption| !caption.ime_composing);
-                if needs_recovery {
+                // We also track active-composition `GCS_RESULTSTR` commits so
+                // `WM_IME_ENDCOMPOSITION` and `WM_IME_CHAR` can never replay
+                // already-committed text a second time.
+                if (lparam as u32 & GCS_RESULTSTR) != 0 {
                     if let Some(text) = read_imm_result_string(hwnd) {
-                        let mut guard = captions().lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(caption) = guard.get_mut(&key) {
-                            let duplicate_of_end = caption.last_end_commit.as_ref().is_some_and(
-                                |(prev, at)| {
-                                    prev == &text
-                                        && at.elapsed() < std::time::Duration::from_millis(120)
-                                },
-                            );
-                            if !duplicate_of_end {
-                                caption.recovered_ime_commits.push(text);
-                                drop(guard);
+                        let handled_orphan = {
+                            let mut guard = captions().lock().unwrap_or_else(|e| e.into_inner());
+                            guard.get_mut(&key).map(|caption| {
+                                caption
+                                    .ime
+                                    .on_composition_result(text, std::time::Instant::now())
+                            })
+                        };
+                        if let Some((consumed, needs_repaint)) = handled_orphan {
+                            if needs_repaint {
                                 repaint(hwnd);
+                            }
+                            if consumed {
+                                return 0;
                             }
                         }
                     }
@@ -666,30 +666,14 @@ mod imp {
                 // `DefWindowProcW` turns it into an orphan `WM_CHAR` with no
                 // preceding `WM_KEYDOWN`, which `winit` explicitly discards.
                 let unit = (wparam & 0xFFFF) as u16;
-                let mut guard = captions().lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(caption) = guard.get_mut(&key) {
-                    let decoded = if (0xD800..=0xDBFF).contains(&unit) {
-                        caption.pending_ime_high_surrogate = Some(unit);
-                        None
-                    } else if (0xDC00..=0xDFFF).contains(&unit) {
-                        caption.pending_ime_high_surrogate.take().and_then(|hi| {
-                            std::char::decode_utf16([hi, unit]).next().and_then(|r| r.ok())
-                        })
-                    } else {
-                        caption.pending_ime_high_surrogate = None;
-                        char::from_u32(unit as u32)
-                    };
-                    if let Some(ch) = decoded.filter(|c| !c.is_control()) {
-                        let mut buf = [0u8; 4];
-                        let s = ch.encode_utf8(&mut buf);
-                        if let Some(last) = caption.recovered_ime_commits.last_mut() {
-                            last.push_str(s);
-                        } else {
-                            caption.recovered_ime_commits.push(s.to_string());
-                        }
-                        drop(guard);
-                        repaint(hwnd);
-                    }
+                let needs_repaint = {
+                    let mut guard = captions().lock().unwrap_or_else(|e| e.into_inner());
+                    guard.get_mut(&key).is_some_and(|caption| {
+                        caption.ime.on_ime_char(unit, std::time::Instant::now())
+                    })
+                };
+                if needs_repaint {
+                    repaint(hwnd);
                 }
                 0
             }
@@ -739,8 +723,191 @@ mod imp {
     pub fn take_recovered_ime_commits(_: &Window) -> Vec<String> {
         Vec::new()
     }
+    pub fn should_suppress_winit_ime_commit(_: &Window, _: &str) -> bool {
+        false
+    }
     pub fn work_area(_: &Window) -> Option<(i32, i32, u32, u32)> {
         None
+    }
+}
+
+/// Platform-independent state machine for Windows IMM32 commit recovery and
+/// stale-replay suppression. Kept outside `#[cfg(windows)]` so every IME edge
+/// case is covered by unit tests on all platforms.
+#[derive(Default)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct ImeDedupState {
+    composing: bool,
+    /// Snapshot of `HIMC`'s `GCS_RESULTSTR` when `WM_IME_STARTCOMPOSITION`
+    /// began. Windows IMM32 never clears `GCS_RESULTSTR` after a commit; if
+    /// `WM_IME_ENDCOMPOSITION` sees the exact same string with no new commit
+    /// during this composition (e.g. Esc / Backspace / Shift cancel), `winit`
+    /// would erroneously re-commit the previously processed text.
+    result_at_start: Option<String>,
+    /// Result string committed via `WM_IME_COMPOSITION(GCS_RESULTSTR)` during
+    /// the active composition (e.g. a partial commit with `GCS_COMPSTR` still
+    /// open).
+    committed_in_composition: Option<String>,
+    /// One-shot suppression token for a stale `WindowEvent::Ime(Ime::Commit)`
+    /// emitted by `winit-0.30`'s `WM_IME_ENDCOMPOSITION` handler.
+    suppress_end_commit: Option<(String, std::time::Instant)>,
+    /// Last result string present at `WM_IME_ENDCOMPOSITION` or orphan commit,
+    /// so trailing `WM_IME_COMPOSITION` messages (Hangul / WeType) are never
+    /// recovered a second time.
+    last_end_commit: Option<(String, std::time::Instant)>,
+    /// Pending characters of a commit already delivered via `WM_IME_COMPOSITION`
+    /// (or `WM_IME_ENDCOMPOSITION`), used to suppress duplicate `WM_IME_CHAR`
+    /// messages for the same text.
+    pending_ime_char_dedup: Option<(String, std::time::Instant)>,
+    /// High surrogate waiting for its low surrogate in `WM_IME_CHAR`.
+    pending_ime_high_surrogate: Option<u16>,
+    /// IME commits recovered from `WM_IME_CHAR` or orphan
+    /// `WM_IME_COMPOSITION(GCS_RESULTSTR)` messages dropped by `winit`.
+    recovered_ime_commits: Vec<String>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl ImeDedupState {
+    const END_SUPPRESS_WINDOW: std::time::Duration = std::time::Duration::from_millis(200);
+    const ORPHAN_DEDUP_WINDOW: std::time::Duration = std::time::Duration::from_millis(250);
+    const IME_CHAR_DEDUP_WINDOW: std::time::Duration = std::time::Duration::from_millis(150);
+
+    pub(crate) fn on_start_composition(&mut self, current_result: Option<String>) {
+        self.composing = true;
+        self.result_at_start = current_result;
+        self.committed_in_composition = None;
+        self.suppress_end_commit = None;
+        self.pending_ime_high_surrogate = None;
+    }
+
+    /// Handle `WM_IME_COMPOSITION` with `GCS_RESULTSTR`.
+    /// Returns `(consumed_by_subclass, needs_repaint)`.
+    pub(crate) fn on_composition_result(
+        &mut self,
+        text: String,
+        now: std::time::Instant,
+    ) -> (bool, bool) {
+        self.suppress_end_commit = None;
+        if self.composing {
+            // `winit` handles this active-composition commit; record it so
+            // neither `WM_IME_ENDCOMPOSITION` nor `WM_IME_CHAR` replays it.
+            self.committed_in_composition = Some(text.clone());
+            self.pending_ime_char_dedup = Some((text, now));
+            return (false, false);
+        }
+        let duplicate_of_end = self.last_end_commit.as_ref().is_some_and(|(prev, at)| {
+            prev == &text && now.saturating_duration_since(*at) < Self::ORPHAN_DEDUP_WINDOW
+        });
+        let duplicate_of_recent = self
+            .pending_ime_char_dedup
+            .as_ref()
+            .is_some_and(|(prev, at)| {
+                prev == &text && now.saturating_duration_since(*at) < Self::IME_CHAR_DEDUP_WINDOW
+            });
+        if duplicate_of_end || duplicate_of_recent {
+            return (true, false);
+        }
+        self.pending_ime_char_dedup = Some((text.clone(), now));
+        self.last_end_commit = Some((text.clone(), now));
+        self.recovered_ime_commits.push(text);
+        (true, true)
+    }
+
+    pub(crate) fn on_end_composition(
+        &mut self,
+        end_result: Option<String>,
+        now: std::time::Instant,
+    ) {
+        self.composing = false;
+        self.pending_ime_high_surrogate = None;
+        if let Some(ref text) = end_result {
+            let already_committed_here =
+                self.committed_in_composition.as_deref() == Some(text.as_str());
+            let unchanged_from_start = self.committed_in_composition.is_none()
+                && self.result_at_start.as_deref() == Some(text.as_str());
+            if already_committed_here || unchanged_from_start {
+                // `GCS_RESULTSTR` in HIMC is stale (either already committed
+                // earlier in this composition, or left over from a previous
+                // processed turn). Suppress the bogus `Ime::Commit` that
+                // `winit-0.30` emits when `ime_state == Preedit`.
+                self.suppress_end_commit = Some((text.clone(), now));
+            } else {
+                // Genuine end-only commit (e.g. Korean Hangul): let `winit`
+                // emit it and suppress any duplicate trailing `WM_IME_CHAR`.
+                self.suppress_end_commit = None;
+                self.pending_ime_char_dedup = Some((text.clone(), now));
+            }
+            self.last_end_commit = Some((text.clone(), now));
+        } else {
+            self.suppress_end_commit = None;
+        }
+        self.result_at_start = None;
+        self.committed_in_composition = None;
+    }
+
+    pub(crate) fn should_suppress_winit_commit(
+        &mut self,
+        text: &str,
+        now: std::time::Instant,
+    ) -> bool {
+        let Some((ref suppressed, at)) = self.suppress_end_commit else {
+            return false;
+        };
+        if now.saturating_duration_since(at) >= Self::END_SUPPRESS_WINDOW {
+            self.suppress_end_commit = None;
+            return false;
+        }
+        if suppressed == text {
+            self.suppress_end_commit = None;
+            return true;
+        }
+        false
+    }
+
+    /// Handle one UTF-16 code unit from `WM_IME_CHAR`. Returns `true` when
+    /// fresh text was recovered and the window should repaint.
+    pub(crate) fn on_ime_char(&mut self, unit: u16, now: std::time::Instant) -> bool {
+        let decoded = if (0xD800..=0xDBFF).contains(&unit) {
+            self.pending_ime_high_surrogate = Some(unit);
+            None
+        } else if (0xDC00..=0xDFFF).contains(&unit) {
+            self.pending_ime_high_surrogate.take().and_then(|hi| {
+                std::char::decode_utf16([hi, unit])
+                    .next()
+                    .and_then(|r| r.ok())
+            })
+        } else {
+            self.pending_ime_high_surrogate = None;
+            char::from_u32(unit as u32)
+        };
+        let Some(ch) = decoded.filter(|c| !c.is_control()) else {
+            return false;
+        };
+        if let Some((ref mut remaining, at)) = self.pending_ime_char_dedup {
+            if now.saturating_duration_since(at) >= Self::IME_CHAR_DEDUP_WINDOW {
+                self.pending_ime_char_dedup = None;
+            } else if remaining.starts_with(ch) {
+                remaining.drain(..ch.len_utf8());
+                if remaining.is_empty() {
+                    self.pending_ime_char_dedup = None;
+                }
+                return false;
+            } else {
+                self.pending_ime_char_dedup = None;
+            }
+        }
+        let mut buf = [0u8; 4];
+        let s = ch.encode_utf8(&mut buf);
+        if let Some(last) = self.recovered_ime_commits.last_mut() {
+            last.push_str(s);
+        } else {
+            self.recovered_ime_commits.push(s.to_string());
+        }
+        true
+    }
+
+    pub(crate) fn take_recovered(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.recovered_ime_commits)
     }
 }
 
@@ -825,6 +992,14 @@ pub fn take_recovered_ime_commits(window: &Window) -> Vec<String> {
     imp::take_recovered_ime_commits(window)
 }
 
+/// Returns `true` when `winit-0.30` is about to emit a stale `Ime::Commit`
+/// read from Windows IMM32's uncleared `GCS_RESULTSTR` buffer during
+/// `WM_IME_ENDCOMPOSITION` (e.g. after cancelling composition or after a
+/// partial commit).
+pub fn should_suppress_winit_ime_commit(window: &Window, text: &str) -> bool {
+    imp::should_suppress_winit_ime_commit(window, text)
+}
+
 /// The work area (excluding taskbar) of the monitor currently containing `window`.
 pub fn work_area(window: &Window) -> Option<(i32, i32, u32, u32)> {
     imp::work_area(window)
@@ -832,7 +1007,8 @@ pub fn work_area(window: &Window) -> Option<(i32, i32, u32, u32)> {
 
 #[cfg(test)]
 mod caption_tests {
-    use super::ButtonRect;
+    use super::{ButtonRect, ImeDedupState};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn a_button_contains_its_own_pixels_and_no_others() {
@@ -842,5 +1018,107 @@ mod caption_tests {
         assert!(!rect.contains(146, 10), "the right edge belongs to the next button");
         assert!(!rect.contains(120, 32), "below the bar is the terminal");
         assert!(!rect.contains(99, 10));
+    }
+
+    #[test]
+    fn cancelled_composition_suppresses_stale_gcs_resultstr_replay() {
+        let mut ime = ImeDedupState::default();
+        let t0 = Instant::now();
+        // Turn 1: user committed "已经处理过的内容".
+        ime.on_start_composition(None);
+        assert_eq!(ime.on_composition_result("已经处理过的内容".into(), t0), (false, false));
+        assert!(!ime.should_suppress_winit_commit("已经处理过的内容", t0));
+        ime.on_end_composition(Some("已经处理过的内容".into()), t0);
+
+        // Turn 2 (later): HIMC still holds "已经处理过的内容" in GCS_RESULTSTR.
+        // User types pinyin then hits Backspace/Esc/Shift to cancel.
+        let t1 = t0 + Duration::from_secs(5);
+        ime.on_start_composition(Some("已经处理过的内容".into()));
+        ime.on_end_composition(Some("已经处理过的内容".into()), t1);
+
+        // winit's WM_IME_ENDCOMPOSITION tries to re-commit the stale string -> suppressed!
+        assert!(ime.should_suppress_winit_commit("已经处理过的内容", t1));
+        // One-shot consumption: does not stay armed.
+        assert!(!ime.should_suppress_winit_commit("已经处理过的内容", t1));
+    }
+
+    #[test]
+    fn partial_commit_followed_by_end_composition_does_not_double_commit() {
+        let mut ime = ImeDedupState::default();
+        let t0 = Instant::now();
+        ime.on_start_composition(None);
+        // WeType long sentence partial commit (GCS_RESULTSTR | GCS_COMPSTR):
+        // winit commits "今天天气" and sets ime_state = Preedit.
+        assert_eq!(ime.on_composition_result("今天天气".into(), t0), (false, false));
+        assert!(!ime.should_suppress_winit_commit("今天天气", t0));
+        // User cancels remaining pinyin -> WM_IME_ENDCOMPOSITION sees same GCS_RESULTSTR.
+        let t1 = t0 + Duration::from_millis(50);
+        ime.on_end_composition(Some("今天天气".into()), t1);
+        assert!(ime.should_suppress_winit_commit("今天天气", t1));
+    }
+
+    #[test]
+    fn intentionally_typing_the_same_chinese_phrase_twice_still_commits_both() {
+        let mut ime = ImeDedupState::default();
+        let t0 = Instant::now();
+        ime.on_start_composition(None);
+        assert_eq!(ime.on_composition_result("好的".into(), t0), (false, false));
+        assert!(!ime.should_suppress_winit_commit("好的", t0));
+        ime.on_end_composition(Some("好的".into()), t0);
+
+        // User immediately types "好的" a second time and commits it.
+        let t1 = t0 + Duration::from_millis(40);
+        ime.on_start_composition(Some("好的".into()));
+        assert_eq!(ime.on_composition_result("好的".into(), t1), (false, false));
+        assert!(!ime.should_suppress_winit_commit("好的", t1));
+        ime.on_end_composition(Some("好的".into()), t1);
+    }
+
+    #[test]
+    fn trailing_wm_ime_char_after_composition_commit_is_deduplicated() {
+        let mut ime = ImeDedupState::default();
+        let t0 = Instant::now();
+        ime.on_start_composition(None);
+        assert_eq!(ime.on_composition_result("你好".into(), t0), (false, false));
+        for u in "你好".encode_utf16() {
+            assert!(!ime.on_ime_char(u, t0 + Duration::from_millis(5)));
+        }
+        assert!(ime.take_recovered().is_empty());
+
+        // Standalone WM_IME_CHAR without a prior composition commit still recovers.
+        for u in "世界".encode_utf16() {
+            assert!(ime.on_ime_char(u, t0 + Duration::from_millis(10)));
+        }
+        assert_eq!(ime.take_recovered(), vec!["世界".to_string()]);
+    }
+
+    #[test]
+    fn genuine_hangul_end_only_commit_is_preserved_and_trailing_composition_deduped() {
+        let mut ime = ImeDedupState::default();
+        let t0 = Instant::now();
+        ime.on_start_composition(Some("가".into()));
+        // Hangul commits a brand-new character only at WM_IME_ENDCOMPOSITION.
+        ime.on_end_composition(Some("나".into()), t0);
+        assert!(!ime.should_suppress_winit_commit("나", t0));
+        // Trailing WM_IME_COMPOSITION(GCS_RESULTSTR) for "나" is deduplicated.
+        assert_eq!(
+            ime.on_composition_result("나".into(), t0 + Duration::from_millis(10)),
+            (true, false)
+        );
+        assert!(ime.take_recovered().is_empty());
+    }
+
+    #[test]
+    fn orphan_wetype_cloud_commit_recovers_once_and_dedups_ime_char() {
+        let mut ime = ImeDedupState::default();
+        let t0 = Instant::now();
+        assert_eq!(
+            ime.on_composition_result("云端候选词".into(), t0),
+            (true, true)
+        );
+        for u in "云端候选词".encode_utf16() {
+            assert!(!ime.on_ime_char(u, t0 + Duration::from_millis(5)));
+        }
+        assert_eq!(ime.take_recovered(), vec!["云端候选词".to_string()]);
     }
 }

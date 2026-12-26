@@ -245,7 +245,7 @@ unterm-cli agent inbox`;
     </h1>
     <p class="mt-6 text-lg sm:text-xl text-notion-muted max-w-2xl mx-auto leading-relaxed text-balance">{t("home.hero.sub")}</p>
     <div class="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs font-mono">
-      <a href="#v076" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition">✨ {isZhCN ? "v0.76.4 智能自动批准默认开 · 醒目审批自动切 Agent · 全 Agent Skills & 默认终端" : "v0.76.4 Smart Auto-Approve ON · Prominent Agent-Focus Alerts · Auto Skills & Default Terminal"}</a>
+      <a href="#v076" class="px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition">✨ {isZhCN ? "v0.76.5 多行一键清空 · 根治 Windows 中文重复上屏 · 智能自动批准默认开" : "v0.76.5 Multi-Line Clear Input · Windows IME Replay Fix · Smart Auto-Approve ON"}</a>
       <a href="#pain-points" class="px-2.5 py-1 rounded-md bg-rose-500/15 border border-rose-400/40 hover:border-rose-300 text-rose-200 transition">⚡ {t("home.hero.pill.pain")}</a>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-notion-teal">⚔️ {t("home.hero.pill.fleet")}</span>
       <span class="px-2.5 py-1 rounded-md bg-notion-surface/90 border border-notion-border text-purple-300">📊 {t("home.hero.pill.hud")}</span>
@@ -474,24 +474,24 @@ unterm-cli agent inbox`;
   </div>
 </section>
 
-<!-- ============== NEW IN V0.76.4 · SMART AUTO-APPROVE, PROMINENT ALERTS, AUTO SKILLS & DEFAULT TERMINAL ============== -->
+<!-- ============== NEW IN V0.76.5 · MULTI-LINE CLEAR INPUT, WINDOWS IME FIX & SMART AUTO-APPROVE ============== -->
 <section id="v076" class="py-20 border-t border-notion-border relative overflow-hidden">
   <div class="max-w-6xl mx-auto px-6">
     <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-6">
       <div class="max-w-3xl">
         <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/35 text-xs font-mono text-emerald-300">
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
-          <span>{isZhCN ? "NEW IN V0.76.4 · 智能自动批准默认开 · 醒目审批切 Agent · 默认终端" : "NEW IN V0.76.4 · SMART AUTO-APPROVE ON · AGENT-FOCUS ALERTS · DEFAULT TERMINAL"}</span>
+          <span>{isZhCN ? "NEW IN V0.76.5 · 多行一键清空 · 根治 Windows 中文重复上屏 · 智能自动批准默认开" : "NEW IN V0.76.5 · MULTI-LINE CLEAR INPUT · WINDOWS IME FIX · SMART AUTO-APPROVE ON"}</span>
         </div>
         <h2 class="mt-4 text-3xl sm:text-4xl font-semibold tracking-tight text-notion-ink text-balance">
           {isZhCN
-            ? "默认开启智能自动批准，高危红线弹出醒目双行卡片并自动切至对应 Agent，安装即自带全 Agent Skills 与系统默认终端。"
-            : "Smart Auto-Approve ON by default, prominent alerts that auto-switch to the asking agent, plus auto-installed Agent Skills & OS default terminal."}
+            ? "一键清空支持多行与中文折行，彻底根治 Windows 输入法重复回填旧内容，配合默认开启的智能自动批准。"
+            : "True multi-line 1-click Clear Input, zero stale Windows IME replay, and Smart Auto-Approve ON by default."}
         </h2>
         <p class="mt-3 text-notion-muted leading-relaxed">
           {isZhCN
-            ? "v0.76.4 让 AI 协同开发真正丝滑不打断：默认开启「智能自动批准」，日常读写、测试、工作区清理、kill 与普通 git push/ssh 全自动放行，仅对删根目录、强推、付款、敏感凭证等核弹红线弹出高对比琥珀/珊瑚红卡片并自动切换到对应 Agent 标签页；后台 CLI 等待确认也可点击琥珀胶囊直达；同时新增 Windows 管理员实例隔离提示与 PATH 遮蔽诊断（#88）。"
-            : "v0.76.4 eliminates approval fatigue while keeping hard safety boundaries: Smart Auto-Approve is ON by default for everyday dev commands and only interrupts on catastrophic red lines (root deletion, force push, payments, credentials, browser send/publish) with a high-contrast 2-row alert card that automatically switches to the asking agent's tab & pane. Background waiting CLI agents show a clickable amber jump pill, and Windows adds elevated-instance & PATH-shadowing diagnostics (#88)."}
+            ? "v0.76.5 专注打磨高频 AI 编码输入体验：一键「⌫ 清空输入」升级为屏幕自适应安全多行清扫，自动适配 Kitty 键盘协议（agy / Claude Code / Codex）与 zsh/bash/PowerShell，无论光标在首行、中间行还是长中文折行都能一次清干净且不误杀任务；同时根治 Windows IMM32 + winit 在取消候选/切英文/长句分段上屏时误重放旧 GCS_RESULTSTR 导致的“已处理内容重复粘贴”问题，并对 WM_IME_CHAR 完成精准去重。"
+            : "v0.76.5 sharpens everyday AI-coding input reliability: 1-click Clear Input now performs a safe, screen-adaptive multi-line sweep with automatic Kitty keyboard protocol (`CSI u`) and DECCKM support across agy, Claude Code, Codex, zsh, bash, and PowerShell without sending Ctrl+C or Ctrl+D. On Windows, a new IMM32 lifecycle dedup state machine eliminates stale `GCS_RESULTSTR` replays on cancelled/partial compositions and deduplicates trailing `WM_IME_CHAR` commits."}
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2.5 shrink-0">
