@@ -306,6 +306,12 @@ fn secret(id: &str) -> Option<String> {
     store.get(&secret_key(id)).ok().filter(|s| !s.trim().is_empty())
 }
 
+/// The key of a connected service that is on, for the runtime's own calls to
+/// it (`dev_work`). Never handed to an agent or a page.
+pub(crate) fn key_of(id: &str) -> Option<String> {
+    load().iter().any(|e| e.id == id && e.enabled).then(|| secret(id)).flatten()
+}
+
 fn set_secret(id: &str, value: &str) -> Result<(), String> {
     let store = unterm_profile::default_store().map_err(|e| e.to_string())?;
     store.set(&secret_key(id), value.trim()).map_err(|e| e.to_string())

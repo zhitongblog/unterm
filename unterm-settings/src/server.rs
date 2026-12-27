@@ -61,6 +61,8 @@ pub fn start_web_settings_server(auth_token: String) -> u16 {
     let handler = Arc::new(McpHandler::new());
     // Console tasks run on schedule whether or not a console page is open.
     crate::console_tasks::start_scheduler(Arc::clone(&handler));
+    // The code projects it looks after.
+    crate::dev_work::start(Arc::clone(&handler));
     // The plugins the person turned on run beside it.
     crate::plugins::start_supervisor();
     // The agents it runs may hand work to other agents on this machine.
@@ -466,6 +468,9 @@ fn route(req: &Request, auth_token: &str, handler: &McpHandler) -> Response {
         ("GET", "/api/health") => Response::ok_json(json!({"ok": true})),
         ("GET", "/api/state") => api_state(handler),
         ("GET", "/api/shells") => api_shells(),
+        (method, path) if path == "/api/dev" || path.starts_with("/api/dev/") => {
+            super::dev_work::api(method, path, &parse_json_body(&req.body))
+        }
         ("GET", "/api/plugins") => super::plugins::api_list(),
         ("GET", "/api/connectors") => super::connectors::api_list(),
         ("POST", "/api/connectors/connect") => super::connectors::api_connect(&parse_json_body(&req.body)),

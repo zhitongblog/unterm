@@ -178,6 +178,16 @@ pub fn folder_name(title: &str, fallback: &str) -> String {
 /// or else the task's own folder, picked on its first run and kept, so a
 /// renamed task keeps its files where they were.
 fn workdir_for(store: &TaskStore, task: &Task, settings: &RunSettings) -> Result<String> {
+    // Work on a code project happens in the copy made for it and nowhere
+    // else: not in the run settings' folder, and not in a new, empty one
+    // once the copy is gone.
+    if is_dev(task) {
+        let kept = task.detail.get("workdir").and_then(Value::as_str).unwrap_or_default();
+        if !std::path::Path::new(kept).is_dir() {
+            bail!("the folder this task worked in is gone: {kept}");
+        }
+        return Ok(kept.to_string());
+    }
     if !settings.cwd.is_empty() {
         return Ok(settings.cwd.clone());
     }
@@ -1145,9 +1155,12 @@ pub fn put(put: Put) -> Result<Value> {
     match store.task(&key)? {
         Some(existing) if existing.kind != KIND => bail!("{} is not a console task", put.id),
         Some(existing) => {
-            // The runtime's own: where the task works stays where it was.
-            if let Some(workdir) = existing.detail.get("workdir") {
-                detail["workdir"] = workdir.clone();
+            // The runtime's own: where the task works stays where it was,
+            // and work on a code project keeps the terms it was made under.
+            for key in ["workdir", "dev", "text_only"] {
+                if let Some(kept) = existing.detail.get(key) {
+                    detail[key] = kept.clone();
+                }
             }
             store.set_task_title(&key, title)?;
             store.set_task_detail(&key, detail)?;
@@ -1158,6 +1171,72 @@ pub fn put(put: Put) -> Result<Value> {
     }
     let task = store.task(&key)?.ok_or_else(|| anyhow!("the task vanished as it was written"))?;
     task_view(&store, &task)
+}
+
+/// A run `dev_work` asks for: reading reports, or work on one item.
+pub(crate) struct DevTask {
+    pub id: String,
+    pub title: String,
+    pub prompt: String,
+    pub workdir: String,
+    /// No tools: see `agent_run::text_only_args`.
+    pub text_only: bool,
+    pub agent: String,
+}
+
+fn is_dev(task: &Task) -> bool {
+    task.detail.get("dev").and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn is_text_only(task: &Task) -> bool {
+    task.detail.get("text_only").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Make or update the task and run it.
+pub(crate) fn run_dev(handler: &McpHandler, ask: DevTask, follow_up: bool) -> Result<Value> {
+    let fits = if ask.text_only { super::agent_run::supports_text_only } else { super::agent_run::supports_governed };
+    if !fits(&ask.agent) {
+        bail!("{} cannot be used for this", ask.agent);
+    }
+    let key = task_key(&ask.id)?;
+    let store = store()?;
+    let mut detail = json!({
+        "console_id": ask.id,
+        "prompt": ask.prompt,
+        "paused": false,
+        "agent": ask.agent,
+        "dev": true,
+        "text_only": ask.text_only,
+        "workdir": ask.workdir,
+    });
+    match store.task(&key)? {
+        Some(existing) => {
+            if running_run(&store, &existing)?.is_some() {
+                bail!("{} is already running", ask.id);
+            }
+            // What it was first asked, and the console's own view, stay.
+            detail["console"] = existing.detail.get("console").cloned().unwrap_or(Value::Null);
+            if follow_up {
+                detail["prompt"] = existing.detail.get("prompt").cloned().unwrap_or(Value::Null);
+            }
+            store.set_task_title(&key, &ask.title)?;
+            store.set_task_detail(&key, detail)?;
+        }
+        None => {
+            store.create_task_as(key, KIND, &ask.title, detail)?;
+        }
+    }
+    let request = RunRequest { task_id: ask.id, prompt: Some(ask.prompt), follow_up, ..RunRequest::default() };
+    run(handler, request, "dev")
+}
+
+/// A task's latest run, as its conversation shows it.
+pub(crate) fn latest_turn(console_id: &str) -> Result<Option<Value>> {
+    let store = store()?;
+    let task = console_task(&store, console_id)?;
+    let Some(run) = store.runs(&task.id)?.pop() else { return Ok(None) };
+    let steps = store.steps(&run.id)?;
+    Ok(Some(turn_view(&run, steps.iter().find(|s| s.kind == STEP_KIND))))
 }
 
 pub fn delete(console_id: &str) -> Result<()> {
@@ -1388,7 +1467,7 @@ pub fn run(handler: &McpHandler, request: RunRequest, trigger: &str) -> Result<V
     // they typed, or the task they saved when it runs on its own. Work
     // another agent handed over, and the app's own instructions, are not.
     let person_words: Value = match trigger {
-        "delegate" => Value::Null,
+        "delegate" | "dev" => Value::Null,
         _ if request.save_skill => Value::Null,
         "schedule" | "watch" => json!(task_prompt(&task)),
         _ => json!(prompt),
@@ -1404,6 +1483,19 @@ pub fn run(handler: &McpHandler, request: RunRequest, trigger: &str) -> Result<V
     if let Some(cap) = request.autonomy_cap {
         if autonomy_rank(cap) < autonomy_rank(settings.autonomy) {
             settings.autonomy = cap;
+        }
+    }
+    // Work on a code project began with what strangers wrote: sending
+    // anything out is asked about, however free the person's own runs are,
+    // and its agent never has a shell of its own.
+    let text_only = is_text_only(&task);
+    if text_only {
+        settings.autonomy = Autonomy::Cautious;
+        settings.governed = false;
+    } else if is_dev(&task) {
+        settings.governed = true;
+        if autonomy_rank(settings.autonomy) > autonomy_rank(Autonomy::Balanced) {
+            settings.autonomy = Autonomy::Balanced;
         }
     }
     // A standing helper's own agent.
@@ -1479,6 +1571,7 @@ pub fn run(handler: &McpHandler, request: RunRequest, trigger: &str) -> Result<V
                     agent,
                     &json!({
                         "governed": record.governed,
+                        "text_only": text_only,
                         "hosted": true,
                         "browser_profile": settings.browser_profile,
                     }),
@@ -1494,7 +1587,7 @@ pub fn run(handler: &McpHandler, request: RunRequest, trigger: &str) -> Result<V
                         "env": skills,
                         "command": command,
                         "session_id": session,
-                        "prompt": if record.as_ref().is_some_and(|r| r.governed) {
+                        "prompt": if text_only || record.as_ref().is_some_and(|r| r.governed) {
                             agent_prompt.clone()
                         } else {
                             super::agent_run::with_deliverables_note(&agent_prompt)
@@ -1529,7 +1622,8 @@ pub fn run(handler: &McpHandler, request: RunRequest, trigger: &str) -> Result<V
             let governed = settings.governed && super::agent_run::supports_governed(&settings.agent);
             let mut body = json!({
                 "agent": settings.agent,
-                "prompt": if governed { agent_prompt.clone() } else { super::agent_run::with_deliverables_note(&agent_prompt) },
+                "text_only": text_only,
+                "prompt": if governed || text_only { agent_prompt.clone() } else { super::agent_run::with_deliverables_note(&agent_prompt) },
                 "hosted": true,
                 "governed": governed,
                 "autonomy": settings.autonomy.as_str(),
@@ -2762,6 +2856,28 @@ mod tests {
         assert!(find_helper("one-off").is_err(), "a task that does not keep its conversation is no standing helper");
         assert!(autonomy_rank(Autonomy::Cautious) < autonomy_rank(Autonomy::Balanced));
         assert!(autonomy_rank(Autonomy::Balanced) < autonomy_rank(Autonomy::Autonomous));
+    }
+
+    #[test]
+    fn work_on_a_project_keeps_its_folder_and_terms_when_the_console_saves_it() {
+        let _env = crate::test_env::EnvGuard::new();
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("UNTERM_STATE_DIR", dir.path());
+        std::env::set_var("UNTERM_TASKS_DB", dir.path().join("tasks.db"));
+        unterm_services::cockpit::fleet_store::reset_for_tests();
+        let copy = dir.path().join("copy");
+        std::fs::create_dir_all(&copy).unwrap();
+        let store = store().unwrap();
+        let detail = json!({"console_id": "dev-item-1", "dev": true, "text_only": true, "workdir": copy.display().to_string()});
+        store.create_task_as(task_key("dev-item-1").unwrap(), KIND, "x", detail).unwrap();
+
+        put(Put { id: "dev-item-1".into(), title: "y".into(), console: json!({"a": 1}), ..Put::default() }).unwrap();
+        let task = console_task(&store, "dev-item-1").unwrap();
+        assert!(is_dev(&task) && is_text_only(&task));
+        let elsewhere = RunSettings { cwd: dir.path().display().to_string(), ..RunSettings::default() };
+        assert_eq!(workdir_for(&store, &task, &elsewhere).unwrap(), copy.display().to_string());
+        std::fs::remove_dir_all(&copy).unwrap();
+        assert!(workdir_for(&store, &task, &elsewhere).is_err(), "never somewhere else instead");
     }
 
     #[test]
