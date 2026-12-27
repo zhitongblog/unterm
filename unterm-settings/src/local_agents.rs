@@ -65,7 +65,7 @@ static LOCAL_AGENTS: &[LocalAgent] = &[
         id: "api",
         name: "API Model (BYOK)",
         vendor: "OpenAI / Anthropic / China AI",
-        homepage: "https://github.com/zhitongblog/unterm",
+        homepage: "https://nissewyn.com/",
         find: find_api_agent,
     },
 ];
