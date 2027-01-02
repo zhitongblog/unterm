@@ -215,6 +215,33 @@ pub fn facts_for_background(pane_id: usize) -> Facts {
     facts_for_with_ttl(pane_id, BACKGROUND_FACTS_TTL.max(facts_ttl()))
 }
 
+/// Single persistent background worker for `read_facts`.
+///
+/// Reusing one OS thread instead of spawning a fresh thread every second avoids
+/// ~86,400 daily thread creations (and Windows DLL_THREAD_ATTACH/DETACH churn)
+/// and lets `procinfo`'s thread-local Windows process snapshot cache stay warm.
+fn facts_worker() -> Option<&'static std::sync::mpsc::SyncSender<usize>> {
+    static TX: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<usize>>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<usize>(16);
+        std::thread::Builder::new()
+            .name("stats-facts".into())
+            .spawn(move || {
+                while let Ok(pane_id) = rx.recv() {
+                    let facts = read_facts(pane_id);
+                    facts_cache()
+                        .lock()
+                        .insert(pane_id, (std::time::Instant::now(), facts));
+                    refreshing().lock().remove(&pane_id);
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    })
+    .as_ref()
+}
+
 fn facts_for_with_ttl(pane_id: usize, ttl: std::time::Duration) -> Facts {
     let previous;
     {
@@ -234,16 +261,8 @@ fn facts_for_with_ttl(pane_id: usize, ttl: std::time::Duration) -> Facts {
     // on it -- and the window's own requests behind them, a third of a second
     // per tick. A pane left out now is still stale on the next look.
     if running.len() < MAX_REFRESHING && running.insert(pane_id) {
-        let spawned = std::thread::Builder::new()
-            .name("stats-facts".into())
-            .spawn(move || {
-                let facts = read_facts(pane_id);
-                facts_cache()
-                    .lock()
-                    .insert(pane_id, (std::time::Instant::now(), facts));
-                refreshing().lock().remove(&pane_id);
-            });
-        if spawned.is_err() {
+        let queued = facts_worker().is_some_and(|tx| tx.try_send(pane_id).is_ok());
+        if !queued {
             running.remove(&pane_id);
         }
     }

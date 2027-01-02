@@ -188,15 +188,22 @@ const CACHE_TTL: std::time::Duration = std::time::Duration::from_millis(2000);
 /// at each start turned that into gigabytes.
 const CACHE_TTL_QUIET: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// Backoff cap while the Git side panel is open: still responsive on edits,
+/// without spawning 130,000+ Windows processes a day when left open idle.
+const CACHE_TTL_PANEL_QUIET: std::time::Duration = std::time::Duration::from_secs(10);
+
+const PRUNE_MIN_SIZE: usize = 256;
+const PRUNE_AFTER: std::time::Duration = std::time::Duration::from_secs(600);
+
 type Cache = std::collections::HashMap<std::path::PathBuf, (std::time::Instant, Panel)>;
 
 /// How long the bar leaves one directory alone, and what its repository
 /// looked like when that was decided.
 type Pace = (std::time::Duration, Mark);
 
-/// When `HEAD` and the index were last written: a commit, a checkout or a
-/// `git add` moves one of them, and looking costs no program start.
-type Mark = [Option<std::time::SystemTime>; 2];
+/// When `HEAD`, the index, and `logs/HEAD` were last written: a commit, amend,
+/// reset, checkout or `git add` moves one of them, and looking costs no program start.
+type Mark = [Option<std::time::SystemTime>; 3];
 
 fn pace() -> &'static parking_lot::Mutex<std::collections::HashMap<std::path::PathBuf, Pace>> {
     static PACE: std::sync::OnceLock<
@@ -211,7 +218,7 @@ fn mark(directory: &std::path::Path) -> Mark {
         .map(|parent| parent.join(".git"))
         .find(|dot| dot.exists())
     else {
-        return [None, None];
+        return [None, None, None];
     };
     // In a worktree `.git` is a file that says where the real one is.
     let folder = match std::fs::read_to_string(&dot) {
@@ -221,7 +228,7 @@ fn mark(directory: &std::path::Path) -> Mark {
         },
         Err(_) => dot,
     };
-    ["HEAD", "index"].map(|name| {
+    ["HEAD", "index", "logs/HEAD"].map(|name| {
         std::fs::metadata(folder.join(name))
             .and_then(|found| found.modified())
             .ok()
@@ -230,16 +237,34 @@ fn mark(directory: &std::path::Path) -> Mark {
 
 /// The wait after a reading: short after a change, doubling while there is none.
 fn next_wait(last: std::time::Duration, changed: bool) -> std::time::Duration {
+    next_wait_capped(last, changed, CACHE_TTL_QUIET)
+}
+
+fn next_wait_capped(
+    last: std::time::Duration,
+    changed: bool,
+    cap: std::time::Duration,
+) -> std::time::Duration {
     if changed {
         CACHE_TTL
     } else {
-        (last * 2).clamp(CACHE_TTL, CACHE_TTL_QUIET)
+        (last * 2).clamp(CACHE_TTL, cap)
     }
 }
 
 fn cache() -> &'static parking_lot::Mutex<Cache> {
     static CACHE: std::sync::OnceLock<parking_lot::Mutex<Cache>> = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
+}
+
+fn prune_caches_if_large() {
+    let mut cache_guard = cache().lock();
+    if cache_guard.len() <= PRUNE_MIN_SIZE {
+        return;
+    }
+    cache_guard.retain(|_, (at, _)| at.elapsed() < PRUNE_AFTER);
+    let mut pace_guard = pace().lock();
+    pace_guard.retain(|dir, _| cache_guard.contains_key(dir));
 }
 
 /// What git says about `directory`, reading again only when the last answer
@@ -251,9 +276,13 @@ fn cache() -> &'static parking_lot::Mutex<Cache> {
 /// so this belongs on the thread that refreshes the bar, never on the one that
 /// draws it.
 pub fn read_cached(directory: &std::path::Path) -> Panel {
+    read_cached_capped(directory, CACHE_TTL_QUIET)
+}
+
+fn read_cached_capped(directory: &std::path::Path, cap: std::time::Duration) -> Panel {
     let known = cache().lock().get(directory).cloned();
     let paced = pace().lock().get(directory).copied();
-    let wait = paced.map_or(CACHE_TTL, |(wait, _)| wait);
+    let wait = paced.map_or(CACHE_TTL, |(wait, _)| wait.min(cap));
     let mut moved = false;
     if let Some((at, panel)) = &known {
         let age = at.elapsed();
@@ -271,12 +300,73 @@ pub fn read_cached(directory: &std::path::Path) -> Panel {
     let changed = moved || known.map_or(true, |(_, before)| before != panel);
     pace()
         .lock()
-        .insert(directory.to_path_buf(), (next_wait(wait, changed), seen));
+        .insert(directory.to_path_buf(), (next_wait_capped(wait, changed, cap), seen));
     cache().lock().insert(
         directory.to_path_buf(),
         (std::time::Instant::now(), panel.clone()),
     );
+    prune_caches_if_large();
     panel
+}
+
+struct GitPollJob {
+    directory: std::path::PathBuf,
+    prev_panel: Option<Panel>,
+    cap: std::time::Duration,
+}
+
+fn poll_refreshing() -> &'static parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>> {
+    static REFRESHING: std::sync::OnceLock<
+        parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    > = std::sync::OnceLock::new();
+    REFRESHING.get_or_init(Default::default)
+}
+
+/// Persistent worker thread shared by `branch_hint` and `read_nonblocking`
+/// so steady-state sidebar/panel polling does not churn OS threads.
+fn git_poll_worker() -> Option<&'static std::sync::mpsc::SyncSender<GitPollJob>> {
+    static TX: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<GitPollJob>>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<GitPollJob>(64);
+        std::thread::Builder::new()
+            .name("git-poll".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    let fresh = read_cached_capped(&job.directory, job.cap);
+                    poll_refreshing().lock().remove(&job.directory);
+                    // Only request a repaint if the branch/status actually changed,
+                    // avoiding a self-perpetuating repaint -> spawn loop while idle.
+                    if job.prev_panel.as_ref() != Some(&fresh) {
+                        crate::mcp_host::request_repaint();
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    })
+    .as_ref()
+}
+
+fn enqueue_git_poll(
+    directory: &std::path::Path,
+    prev_panel: Option<Panel>,
+    cap: std::time::Duration,
+) {
+    let dir = directory.to_path_buf();
+    if poll_refreshing().lock().insert(dir.clone()) {
+        let queued = git_poll_worker().is_some_and(|tx| {
+            tx.try_send(GitPollJob {
+                directory: dir.clone(),
+                prev_panel,
+                cap,
+            })
+            .is_ok()
+        });
+        if !queued {
+            poll_refreshing().lock().remove(&dir);
+        }
+    }
 }
 
 /// The branch `directory` is on, from whatever is already known -- never
@@ -290,30 +380,7 @@ pub fn branch_hint(directory: &std::path::Path) -> Option<String> {
     let known = cache().lock().get(directory).map(|(at, panel)| (at.elapsed(), panel.clone()));
     let stale = known.as_ref().map_or(true, |(age, _)| *age >= CACHE_TTL * 15);
     if stale {
-        static REFRESHING: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>>> =
-            std::sync::OnceLock::new();
-        let refreshing = REFRESHING.get_or_init(Default::default);
-        if refreshing.lock().insert(directory.to_path_buf()) {
-            let directory = directory.to_path_buf();
-            let prev_panel = known.as_ref().map(|(_, p)| p.clone());
-            let spawned = std::thread::Builder::new()
-                .name("git-branch".into())
-                .spawn({
-                    let directory = directory.clone();
-                    move || {
-                        let fresh = read_cached(&directory);
-                        REFRESHING.get().map(|set| set.lock().remove(&directory));
-                        // Only request a repaint if the branch/status actually changed,
-                        // avoiding a self-perpetuating repaint -> spawn loop while idle.
-                        if prev_panel.as_ref() != Some(&fresh) {
-                            crate::mcp_host::request_repaint();
-                        }
-                    }
-                });
-            if spawned.is_err() {
-                refreshing.lock().remove(&directory);
-            }
-        }
+        enqueue_git_poll(directory, known.as_ref().map(|(_, p)| p.clone()), CACHE_TTL_QUIET);
     }
     match known?.1 {
         // Whole: the strip fits it to the pixels it has, cutting the middle
@@ -334,40 +401,31 @@ pub fn cached_dirty_count(directory: &std::path::Path) -> usize {
 /// Non-blocking read of the git panel for `directory`, suitable for the GUI
 /// render/input thread. Returns the cached panel immediately (or a clean empty
 /// placeholder while the first background probe is in flight) and schedules a
-/// background refresh when missing or stale.
+/// background refresh when missing or stale (backing off up to
+/// [`CACHE_TTL_PANEL_QUIET`] while idle and waking immediately on repo changes).
 pub fn read_nonblocking(directory: &std::path::Path) -> Panel {
     let known = cache()
         .lock()
         .get(directory)
         .map(|(at, panel)| (at.elapsed(), panel.clone()));
-    let stale = known.as_ref().map_or(true, |(age, _)| *age >= CACHE_TTL);
+    let wait = pace()
+        .lock()
+        .get(directory)
+        .map_or(CACHE_TTL, |(w, _)| (*w).min(CACHE_TTL_PANEL_QUIET));
+    let stale = known.as_ref().map_or(true, |(age, _)| {
+        *age >= wait
+            || (*age >= CACHE_TTL
+                && pace()
+                    .lock()
+                    .get(directory)
+                    .is_some_and(|(_, seen)| *seen != mark(directory)))
+    });
     if stale {
-        static REFRESHING: std::sync::OnceLock<
-            parking_lot::Mutex<std::collections::HashSet<std::path::PathBuf>>,
-        > = std::sync::OnceLock::new();
-        let refreshing = REFRESHING.get_or_init(Default::default);
-        if refreshing.lock().insert(directory.to_path_buf()) {
-            let directory = directory.to_path_buf();
-            let prev_panel = known.as_ref().map(|(_, p)| p.clone());
-            let spawned = std::thread::Builder::new()
-                .name("git-panel".into())
-                .spawn({
-                    let directory = directory.clone();
-                    move || {
-                        let fresh = read(&directory);
-                        cache()
-                            .lock()
-                            .insert(directory.clone(), (std::time::Instant::now(), fresh.clone()));
-                        REFRESHING.get().map(|set| set.lock().remove(&directory));
-                        if prev_panel.as_ref() != Some(&fresh) {
-                            crate::mcp_host::request_repaint();
-                        }
-                    }
-                });
-            if spawned.is_err() {
-                refreshing.lock().remove(&directory);
-            }
-        }
+        enqueue_git_poll(
+            directory,
+            known.as_ref().map(|(_, p)| p.clone()),
+            CACHE_TTL_PANEL_QUIET,
+        );
     }
     known
         .map(|(_, panel)| panel)
@@ -535,13 +593,6 @@ pub fn revert_file(directory: &std::path::Path, path: &str, code: &str) -> Resul
 mod tests {
     use super::*;
 
-    /// "No git" and "not a repository" are different answers. Showing the
-    /// second when the first is true sends someone looking for a `.git`
-    /// directory that is sitting right there.
-    ///
-    /// Checked against the catalogue rather than against English words: the
-    /// front end is translated, and a test that expects English passes or
-    /// fails depending on the machine's language.
     #[test]
     fn a_quiet_directory_is_asked_less_often_and_a_change_resets_it() {
         let mut wait = CACHE_TTL;
@@ -569,12 +620,26 @@ mod tests {
         std::fs::write(base.join("w/.git"), format!("gitdir: {}\n", real.display())).unwrap();
         std::fs::write(real.join("HEAD"), "ref: refs/heads/a").unwrap();
         let before = mark(&inner);
-        assert!(before[0].is_some() && before[1].is_none(), "{before:?}");
+        assert!(
+            before[0].is_some() && before[1].is_none() && before[2].is_none(),
+            "{before:?}"
+        );
         std::fs::write(real.join("index"), "x").unwrap();
-        assert_ne!(mark(&inner), before);
+        let after_index = mark(&inner);
+        assert_ne!(after_index, before);
+        std::fs::create_dir_all(real.join("logs")).unwrap();
+        std::fs::write(real.join("logs/HEAD"), "0000 1111 commit\n").unwrap();
+        assert_ne!(mark(&inner), after_index);
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// "No git" and "not a repository" are different answers. Showing the
+    /// second when the first is true sends someone looking for a `.git`
+    /// directory that is sitting right there.
+    ///
+    /// Checked against the catalogue rather than against English words: the
+    /// front end is translated, and a test that expects English passes or
+    /// fails depending on the machine's language.
     #[test]
     fn a_missing_git_does_not_claim_the_folder_is_untracked() {
         let no_git = Panel::NoGit.heading();

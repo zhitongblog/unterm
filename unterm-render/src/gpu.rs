@@ -62,17 +62,26 @@ fn push_quad(out: &mut Vec<Vertex>, quad: Quad, tex: [f32; 4], has_texture: f32)
     }
 }
 
-/// Build the vertex buffer for a frame.
-///
-/// Backgrounds first, then glyphs, so text lands on top of its own cell
-/// without needing a depth buffer or a second pass.
-pub fn build_vertices(quads: &FrameQuads) -> Vec<u8> {
-    let mut vertices = Vec::with_capacity((quads.backgrounds.len() + quads.glyphs.len()) * 6);
+/// Fill `out` with the vertex list for a frame, reusing its backing allocation.
+fn fill_vertices(quads: &FrameQuads, out: &mut Vec<Vertex>) {
+    out.clear();
+    let needed = (usize::from(quads.image.is_some())
+        + quads.backgrounds.len()
+        + quads.inline_images.len()
+        + quads.glyphs.len()
+        + quads.overlay_backgrounds.len()
+        + quads.overlay_glyphs.len()
+        + quads.modal_backgrounds.len()
+        + quads.modal_glyphs.len())
+        * 6;
+    if out.capacity() < needed {
+        out.reserve(needed - out.len());
+    }
 
     // The picture first, under everything, and from its own texture.
     if let Some(image) = &quads.image {
         push_quad(
-            &mut vertices,
+            out,
             image.quad,
             [
                 image.tex_left,
@@ -84,14 +93,14 @@ pub fn build_vertices(quads: &FrameQuads) -> Vec<u8> {
         );
     }
     for quad in &quads.backgrounds {
-        push_quad(&mut vertices, *quad, [0.0; 4], 0.0);
+        push_quad(out, *quad, [0.0; 4], 0.0);
     }
     // Pictures between the backgrounds and the text, six vertices each, each
     // drawn with its own texture bound -- see `draw`.
     for image in &quads.inline_images {
         let glyph = &image.glyph;
         push_quad(
-            &mut vertices,
+            out,
             glyph.quad,
             [glyph.tex_left, glyph.tex_top, glyph.tex_right, glyph.tex_bottom],
             2.0,
@@ -99,7 +108,7 @@ pub fn build_vertices(quads: &FrameQuads) -> Vec<u8> {
     }
     for glyph in &quads.glyphs {
         push_quad(
-            &mut vertices,
+            out,
             glyph.quad,
             [
                 glyph.tex_left,
@@ -113,11 +122,11 @@ pub fn build_vertices(quads: &FrameQuads) -> Vec<u8> {
     // Then the overlays, which is what puts a panel in front of the text it
     // covers rather than behind it.
     for quad in &quads.overlay_backgrounds {
-        push_quad(&mut vertices, *quad, [0.0; 4], 0.0);
+        push_quad(out, *quad, [0.0; 4], 0.0);
     }
     for glyph in &quads.overlay_glyphs {
         push_quad(
-            &mut vertices,
+            out,
             glyph.quad,
             [
                 glyph.tex_left,
@@ -131,11 +140,11 @@ pub fn build_vertices(quads: &FrameQuads) -> Vec<u8> {
     // And the modals last of all: a palette card over the docks, its text
     // over the card.
     for quad in &quads.modal_backgrounds {
-        push_quad(&mut vertices, *quad, [0.0; 4], 0.0);
+        push_quad(out, *quad, [0.0; 4], 0.0);
     }
     for glyph in &quads.modal_glyphs {
         push_quad(
-            &mut vertices,
+            out,
             glyph.quad,
             [
                 glyph.tex_left,
@@ -146,7 +155,15 @@ pub fn build_vertices(quads: &FrameQuads) -> Vec<u8> {
             1.0,
         );
     }
+}
 
+/// Build the vertex buffer for a frame.
+///
+/// Backgrounds first, then glyphs, so text lands on top of its own cell
+/// without needing a depth buffer or a second pass.
+pub fn build_vertices(quads: &FrameQuads) -> Vec<u8> {
+    let mut vertices = Vec::new();
+    fill_vertices(quads, &mut vertices);
     bytemuck::cast_slice(&vertices).to_vec()
 }
 
@@ -170,7 +187,16 @@ pub struct Renderer {
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
-    blank_image: wgpu::Texture,
+    _blank_image: wgpu::Texture,
+    blank_image_view: wgpu::TextureView,
+    /// Persistent uniform buffer updated via `queue.write_buffer` instead of
+    /// allocating a fresh DX12/Vulkan resource every frame.
+    uniform_buffer: wgpu::Buffer,
+    /// Grow-only reusable vertex buffer `(buffer, capacity_bytes)` to avoid
+    /// per-frame DX12 heap fragmentation and Working Set creep on Windows.
+    vertex_buffer: std::cell::RefCell<(wgpu::Buffer, usize)>,
+    /// Reusable CPU-side vertex staging vector.
+    vertex_scratch: std::cell::RefCell<Vec<Vertex>>,
     format: wgpu::TextureFormat,
     /// Pictures programs put on the screen, by name. Uploaded once each; the
     /// name is the content, so a cached texture is never stale.
@@ -296,6 +322,20 @@ impl Renderer {
             ..Default::default()
         });
         let blank_image = upload_image(&device, &queue, 1, 1, &[0, 0, 0, 0]);
+        let blank_image_view = blank_image.create_view(&wgpu::TextureViewDescriptor::default());
+        let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("uniforms"),
+            size: std::mem::size_of::<Uniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        const INITIAL_VERTEX_BYTES: usize = 64 * 1024;
+        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("vertices"),
+            size: INITIAL_VERTEX_BYTES as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         Self {
             device,
@@ -303,7 +343,11 @@ impl Renderer {
             pipeline,
             bind_group_layout,
             sampler,
-            blank_image,
+            _blank_image: blank_image,
+            blank_image_view,
+            uniform_buffer,
+            vertex_buffer: std::cell::RefCell::new((vertex_buffer, INITIAL_VERTEX_BYTES)),
+            vertex_scratch: std::cell::RefCell::new(Vec::new()),
             format,
             inline_textures: Default::default(),
         }
@@ -399,42 +443,44 @@ impl Renderer {
         image_texture: Option<&wgpu::Texture>,
         clear: [f32; 4],
     ) {
-        let vertices = build_vertices(quads);
         let count = vertex_count(quads);
 
         let uniforms = Uniforms {
             viewport: [width as f32, height as f32],
             _padding: [0.0; 2],
         };
-        let uniform_buffer = self.create_buffer(
-            bytemuck::bytes_of(&uniforms),
-            wgpu::BufferUsages::UNIFORM,
-            "uniforms",
-        );
+        self.queue
+            .write_buffer(&self.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
 
-        // An empty frame still has to clear, or the previous one stays on
-        // screen.
-        let vertex_buffer = self.create_buffer(
-            if vertices.is_empty() {
-                &[0u8; std::mem::size_of::<Vertex>()]
-            } else {
-                &vertices
-            },
-            wgpu::BufferUsages::VERTEX,
-            "vertices",
-        );
+        // Reuse the GPU vertex buffer across frames, growing in power-of-two
+        // steps only when a frame needs more space. Allocating a fresh
+        // variable-sized buffer every frame fragments DX12 heaps on Windows.
+        let mut vertex_slot = self.vertex_buffer.borrow_mut();
+        if count > 0 {
+            let mut scratch = self.vertex_scratch.borrow_mut();
+            fill_vertices(quads, &mut scratch);
+            let bytes: &[u8] = bytemuck::cast_slice(&scratch);
+            if bytes.len() > vertex_slot.1 {
+                let new_capacity = bytes.len().next_power_of_two().max(64 * 1024);
+                vertex_slot.0 = self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("vertices"),
+                    size: new_capacity as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                vertex_slot.1 = new_capacity;
+            }
+            self.queue.write_buffer(&vertex_slot.0, 0, bytes);
+        }
 
         let view = atlas_texture.create_view(&wgpu::TextureViewDescriptor::default());
         // One transparent pixel when there is no picture: the binding has to
         // exist either way.
-        let image_view = match image_texture {
-            Some(texture) => texture.create_view(&wgpu::TextureViewDescriptor::default()),
-            None => self
-                .blank_image
-                .create_view(&wgpu::TextureViewDescriptor::default()),
-        };
+        let owned_image_view = image_texture
+            .map(|texture| texture.create_view(&wgpu::TextureViewDescriptor::default()));
+        let image_view = owned_image_view.as_ref().unwrap_or(&self.blank_image_view);
 
-        let bind_group = self.bind_group(&uniform_buffer, &view, &image_view);
+        let bind_group = self.bind_group(&self.uniform_buffer, &view, image_view);
 
         let mut encoder = self
             .device
@@ -465,7 +511,7 @@ impl Renderer {
             if count > 0 {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(0, &bind_group, &[]);
-                pass.set_vertex_buffer(0, vertex_buffer.slice(..));
+                pass.set_vertex_buffer(0, vertex_slot.0.slice(..));
                 if quads.inline_images.is_empty() {
                     pass.draw(0..count, 0..1);
                 } else {
@@ -480,7 +526,7 @@ impl Renderer {
                         let group = textures.get(&image.image).map(|texture| {
                             let image_view =
                                 texture.create_view(&wgpu::TextureViewDescriptor::default());
-                            self.bind_group(&uniform_buffer, &view, &image_view)
+                            self.bind_group(&self.uniform_buffer, &view, &image_view)
                         });
                         groups.push(group);
                     }
@@ -532,21 +578,6 @@ impl Renderer {
                 },
             ],
         })
-    }
-
-    fn create_buffer(
-        &self,
-        contents: &[u8],
-        usage: wgpu::BufferUsages,
-        label: &str,
-    ) -> wgpu::Buffer {
-        use wgpu::util::DeviceExt;
-        self.device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage,
-            })
     }
 }
 

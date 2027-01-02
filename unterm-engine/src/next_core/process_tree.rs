@@ -45,14 +45,60 @@ pub(super) fn resolve_cwd(
     choose_cwd(reported, probed, existing)
 }
 
+fn cwd_cache() -> &'static std::sync::Mutex<std::collections::HashMap<u32, (std::time::Instant, Option<String>)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<u32, (std::time::Instant, Option<String>)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn cwd_refreshing() -> &'static std::sync::Mutex<std::collections::HashSet<u32>> {
+    static REFRESHING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<u32>>> =
+        std::sync::OnceLock::new();
+    REFRESHING.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+/// Persistent worker thread for background cwd probes so steady-state polling
+/// does not spawn a new OS thread every two seconds per pane.
+fn cwd_probe_worker() -> Option<&'static std::sync::mpsc::SyncSender<u32>> {
+    static TX: std::sync::OnceLock<Option<std::sync::mpsc::SyncSender<u32>>> =
+        std::sync::OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<u32>(32);
+        std::thread::Builder::new()
+            .name("cwd-probe".into())
+            .spawn(move || {
+                while let Ok(pid) = rx.recv() {
+                    let probed = LocalProcessInfo::current_working_dir(pid)
+                        .as_deref()
+                        .and_then(path_to_non_empty_string);
+                    let finished = std::time::Instant::now();
+                    if let Ok(mut guard) = cwd_cache().lock() {
+                        if guard.len() > 256 {
+                            guard.retain(|_, (at, _)| {
+                                finished.duration_since(*at) < std::time::Duration::from_secs(30)
+                            });
+                        }
+                        let keep = probed.or_else(|| {
+                            guard.get(&pid).and_then(|(_, old)| old.clone())
+                        });
+                        guard.insert(pid, (finished, keep));
+                    }
+                    if let Ok(mut set) = cwd_refreshing().lock() {
+                        set.remove(&pid);
+                    }
+                }
+            })
+            .ok()
+            .map(|_| tx)
+    })
+    .as_ref()
+}
+
 fn probed_cwd_cached(pid: u32) -> Option<String> {
-    use std::collections::{HashMap, HashSet};
-    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
-    static CACHE: OnceLock<Mutex<HashMap<u32, (Instant, Option<String>)>>> = OnceLock::new();
-    static REFRESHING: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let cache = cwd_cache();
     let now = Instant::now();
     let cached = if let Ok(guard) = cache.lock() {
         if let Some((at, value)) = guard.get(&pid) {
@@ -68,35 +114,10 @@ fn probed_cwd_cached(pid: u32) -> Option<String> {
     };
 
     if let Some(previous) = cached {
-        let refreshing = REFRESHING.get_or_init(|| Mutex::new(HashSet::new()));
+        let refreshing = cwd_refreshing();
         if refreshing.lock().is_ok_and(|mut set| set.len() < 2 && set.insert(pid)) {
-            let spawned = std::thread::Builder::new()
-                .name("cwd-probe".into())
-                .spawn(move || {
-                    let probed = LocalProcessInfo::current_working_dir(pid)
-                        .as_deref()
-                        .and_then(path_to_non_empty_string);
-                    let finished = Instant::now();
-                    if let Some(lock) = CACHE.get() {
-                        if let Ok(mut guard) = lock.lock() {
-                            if guard.len() > 256 {
-                                guard.retain(|_, (at, _)| {
-                                    finished.duration_since(*at) < Duration::from_secs(30)
-                                });
-                            }
-                            let keep = probed.or_else(|| {
-                                guard.get(&pid).and_then(|(_, old)| old.clone())
-                            });
-                            guard.insert(pid, (finished, keep));
-                        }
-                    }
-                    if let Some(lock) = REFRESHING.get() {
-                        if let Ok(mut set) = lock.lock() {
-                            set.remove(&pid);
-                        }
-                    }
-                });
-            if spawned.is_err() {
+            let queued = cwd_probe_worker().is_some_and(|tx| tx.try_send(pid).is_ok());
+            if !queued {
                 if let Ok(mut set) = refreshing.lock() {
                     set.remove(&pid);
                 }

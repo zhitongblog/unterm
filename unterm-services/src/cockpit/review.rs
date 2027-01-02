@@ -22,13 +22,21 @@ use std::sync::{
 };
 
 const MAX_CHECKPOINTS_PER_REPO: usize = 20;
-/// Don't re-snapshot the same repo more often than this.
+/// Shortest wait between automatic checkpoints for the same repo.
 const DEBOUNCE_SECS: i64 = 60;
+/// Longest wait while nothing changes in an idle agent repo.
+/// Every `git` call on Windows starts three processes; backing off avoids
+/// tens of thousands of idle process spawns per day.
+const DEBOUNCE_QUIET_SECS: u64 = 300;
 static NEXT_TMP_INDEX: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Checkpoint {
     pub sha: String,
+    /// Tree object captured by this checkpoint, used to deduplicate unchanged
+    /// worktrees (commit SHAs differ every second due to timestamps).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tree: Option<String>,
     pub at: String, // RFC3339
     pub agent: String,
     pub pane_id: Option<u64>,
@@ -99,13 +107,23 @@ fn git_env(repo: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<String> 
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Find the enclosing Git repository / worktree root without spawning `git`.
+fn find_git_root(cwd: &Path) -> Option<PathBuf> {
+    cwd.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
 pub fn repo_root(cwd: &Path) -> Result<PathBuf> {
     Ok(PathBuf::from(git(cwd, &["rev-parse", "--show-toplevel"])?))
 }
 
-/// Snapshot the entire worktree (tracked + untracked) as a dangling
-/// commit without touching HEAD / index / files. Returns the sha.
-pub fn snapshot_worktree(repo: &Path) -> Result<String> {
+/// Compute the worktree tree SHA and optionally create a dangling commit if
+/// `skip_if_tree` does not match. Returns `Ok(None)` when the tree is unchanged.
+fn snapshot_worktree_inner(
+    repo: &Path,
+    skip_if_tree: Option<&str>,
+) -> Result<Option<(String, String)>> {
     let tmp = std::env::temp_dir().join(format!(
         "unterm-ckpt-index-{}-{}-{}",
         std::process::id(),
@@ -120,8 +138,11 @@ pub fn snapshot_worktree(repo: &Path) -> Result<String> {
         git_env(repo, &["read-tree", "HEAD"], envs)?;
         git_env(repo, &["add", "-A"], envs)?;
         let tree = git_env(repo, &["write-tree"], envs)?;
+        if skip_if_tree == Some(tree.as_str()) {
+            return Ok(None);
+        }
         let head = git(repo, &["rev-parse", "HEAD"])?;
-        git_env(
+        let commit = git_env(
             repo,
             &[
                 "commit-tree",
@@ -132,61 +153,127 @@ pub fn snapshot_worktree(repo: &Path) -> Result<String> {
                 "unterm cockpit checkpoint",
             ],
             envs,
-        )
+        )?;
+        Ok(Some((commit, tree)))
     })();
     let _ = std::fs::remove_file(&tmp);
     result
 }
 
-/// Record an automatic checkpoint for a repo (debounced).
+/// Snapshot the entire worktree (tracked + untracked) as a dangling
+/// commit without touching HEAD / index / files. Returns the sha.
+pub fn snapshot_worktree(repo: &Path) -> Result<String> {
+    let (sha, _) = snapshot_worktree_inner(repo, None)?
+        .ok_or_else(|| anyhow!("snapshot unexpectedly skipped"))?;
+    Ok(sha)
+}
+
+#[derive(Clone, Copy)]
+struct AutoPace {
+    at: std::time::Instant,
+    wait: std::time::Duration,
+}
+
+fn next_auto_wait(last: std::time::Duration, changed: bool) -> std::time::Duration {
+    let base = std::time::Duration::from_secs(DEBOUNCE_SECS as u64);
+    let cap = std::time::Duration::from_secs(DEBOUNCE_QUIET_SECS);
+    if changed {
+        base
+    } else {
+        (last * 2).clamp(base, cap)
+    }
+}
+
+/// Record an automatic checkpoint for a repo (debounced, backing off when idle
+/// and deduplicating by tree SHA so unchanged worktrees never leak dangling commits).
 pub fn record_auto_checkpoint(repo: &Path, agent: &str, pane_id: u64) -> Result<Option<String>> {
-    static LAST_ATTEMPT: OnceLock<Mutex<HashMap<PathBuf, std::time::Instant>>> = OnceLock::new();
-    let debounce_dur = std::time::Duration::from_secs(DEBOUNCE_SECS as u64);
+    static LAST_ATTEMPT: OnceLock<Mutex<HashMap<PathBuf, AutoPace>>> = OnceLock::new();
+    let base_dur = std::time::Duration::from_secs(DEBOUNCE_SECS as u64);
+    let now = std::time::Instant::now();
     {
         let mut attempts = LAST_ATTEMPT.get_or_init(Default::default).lock();
-        if let Some(last) = attempts.get(repo) {
-            if last.elapsed() < debounce_dur {
+        if attempts.len() > 256 {
+            attempts.retain(|_, p| p.at.elapsed() < std::time::Duration::from_secs(1800));
+        }
+        if let Some(pace) = attempts.get(repo) {
+            if pace.at.elapsed() < pace.wait {
                 return Ok(None);
             }
         }
-        attempts.insert(repo.to_path_buf(), std::time::Instant::now());
+        let wait = attempts.get(repo).map_or(base_dur, |p| p.wait);
+        attempts.insert(repo.to_path_buf(), AutoPace { at: now, wait });
     }
-    let root = repo_root(repo)?;
-    {
+    // Check for a `.git` entry in pure Rust first so non-repository directories
+    // never spawn `git rev-parse` every minute.
+    let Some(root) = find_git_root(repo) else {
+        let mut attempts = LAST_ATTEMPT.get_or_init(Default::default).lock();
+        let wait = attempts
+            .get(repo)
+            .map_or(base_dur, |p| next_auto_wait(p.wait, false));
+        attempts.insert(repo.to_path_buf(), AutoPace { at: now, wait });
+        return Ok(None);
+    };
+    let prev_wait = {
         let mut attempts = LAST_ATTEMPT.get_or_init(Default::default).lock();
         if root != repo {
-            if let Some(last) = attempts.get(&root) {
-                if last.elapsed() < debounce_dur {
+            if let Some(pace) = attempts.get(&root) {
+                if pace.at.elapsed() < pace.wait {
                     return Ok(None);
                 }
             }
-            attempts.insert(root.clone(), std::time::Instant::now());
         }
-    }
+        let wait = attempts.get(&root).map_or(base_dur, |p| p.wait);
+        attempts.insert(root.clone(), AutoPace { at: now, wait });
+        wait
+    };
     let key = root.to_string_lossy().to_string();
-    {
+    let prev_tree = {
         let s = store().lock();
-        if let Some(list) = s.repos.get(&key) {
-            if let Some(latest) = list.first() {
-                if let Ok(at) = chrono::DateTime::parse_from_rfc3339(&latest.at) {
-                    if chrono::Utc::now().timestamp() - at.timestamp() < DEBOUNCE_SECS {
-                        return Ok(None);
-                    }
+        let latest = s.repos.get(&key).and_then(|list| list.first());
+        if let Some(latest) = latest {
+            if let Ok(at) = chrono::DateTime::parse_from_rfc3339(&latest.at) {
+                if chrono::Utc::now().timestamp() - at.timestamp() < DEBOUNCE_SECS {
+                    return Ok(None);
                 }
             }
+            latest.tree.clone()
+        } else {
+            None
         }
+    };
+    let Some((sha, tree)) = snapshot_worktree_inner(&root, prev_tree.as_deref())? else {
+        let next_wait = next_auto_wait(prev_wait, false);
+        let mut attempts = LAST_ATTEMPT.get_or_init(Default::default).lock();
+        let entry = AutoPace {
+            at: std::time::Instant::now(),
+            wait: next_wait,
+        };
+        attempts.insert(root.clone(), entry);
+        attempts.insert(repo.to_path_buf(), entry);
+        return Ok(None);
+    };
+    {
+        let mut attempts = LAST_ATTEMPT.get_or_init(Default::default).lock();
+        let entry = AutoPace {
+            at: std::time::Instant::now(),
+            wait: next_auto_wait(prev_wait, true),
+        };
+        attempts.insert(root.clone(), entry);
+        attempts.insert(repo.to_path_buf(), entry);
     }
-    let sha = snapshot_worktree(&root)?;
     let mut s = store().lock();
     let list = s.repos.entry(key).or_default();
-    // Skip when nothing changed since the previous checkpoint.
-    if list.first().map(|c| c.sha == sha).unwrap_or(false) {
+    if list
+        .first()
+        .is_some_and(|c| c.sha == sha || c.tree.as_deref() == Some(tree.as_str()))
+    {
         return Ok(None);
     }
     list.insert(
         0,
         Checkpoint {
             sha: sha.clone(),
+            tree: Some(tree),
             at: chrono::Utc::now().to_rfc3339(),
             agent: agent.to_string(),
             pane_id: Some(pane_id),
@@ -498,6 +585,34 @@ mod tests {
             std::fs::read_to_string(repo.join("a.txt")).unwrap(),
             "keep me\n"
         );
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn unchanged_worktree_skips_duplicate_checkpoint_and_backs_off() {
+        let repo = tmp_repo();
+        let nested = repo.join("sub/dir");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(find_git_root(&nested), Some(repo.clone()));
+
+        let first = snapshot_worktree_inner(&repo, None).unwrap().unwrap();
+        let second = snapshot_worktree_inner(&repo, Some(&first.1)).unwrap();
+        assert!(second.is_none(), "unchanged tree should skip commit-tree");
+
+        std::fs::write(repo.join("a.txt"), "changed\n").unwrap();
+        let third = snapshot_worktree_inner(&repo, Some(&first.1)).unwrap();
+        assert!(third.is_some(), "modified worktree should produce a new checkpoint");
+
+        let mut wait = std::time::Duration::from_secs(DEBOUNCE_SECS as u64);
+        for _ in 0..5 {
+            wait = next_auto_wait(wait, false);
+        }
+        assert_eq!(wait, std::time::Duration::from_secs(DEBOUNCE_QUIET_SECS));
+        assert_eq!(
+            next_auto_wait(wait, true),
+            std::time::Duration::from_secs(DEBOUNCE_SECS as u64)
+        );
+
         let _ = std::fs::remove_dir_all(&repo);
     }
 }
