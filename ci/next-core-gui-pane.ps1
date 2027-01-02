@@ -752,8 +752,10 @@ $Suites = @(
         Name = "git status"
         Package = "unterm-app"
         Filter = "git::tests::"
-        ExpectedCount = 15
+        ExpectedCount = 17
         RequiredTests = @(
+            "git::tests::a_quiet_directory_is_asked_less_often_and_a_change_resets_it",
+            "git::tests::a_checkout_or_an_add_is_noticed_without_running_git",
             "git::tests::a_missing_git_does_not_claim_the_folder_is_untracked",
             "git::tests::a_detached_head_says_so_rather_than_naming_a_branch",
             "git::tests::ahead_alone_does_not_invent_a_behind",
