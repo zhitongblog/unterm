@@ -180,7 +180,62 @@ pub fn read(directory: &std::path::Path) -> Panel {
 /// enough that a commit shows up while you are still looking at the window.
 const CACHE_TTL: std::time::Duration = std::time::Duration::from_millis(2000);
 
+/// The longest a reading may be kept while nothing seems to happen.
+///
+/// Every `git status` is three programs on Windows (git, its child and a
+/// console host). One every two seconds, all day, is a quarter of a million
+/// program starts -- and a graphics driver that loses a little kernel memory
+/// at each start turned that into gigabytes.
+const CACHE_TTL_QUIET: std::time::Duration = std::time::Duration::from_secs(30);
+
 type Cache = std::collections::HashMap<std::path::PathBuf, (std::time::Instant, Panel)>;
+
+/// How long the bar leaves one directory alone, and what its repository
+/// looked like when that was decided.
+type Pace = (std::time::Duration, Mark);
+
+/// When `HEAD` and the index were last written: a commit, a checkout or a
+/// `git add` moves one of them, and looking costs no program start.
+type Mark = [Option<std::time::SystemTime>; 2];
+
+fn pace() -> &'static parking_lot::Mutex<std::collections::HashMap<std::path::PathBuf, Pace>> {
+    static PACE: std::sync::OnceLock<
+        parking_lot::Mutex<std::collections::HashMap<std::path::PathBuf, Pace>>,
+    > = std::sync::OnceLock::new();
+    PACE.get_or_init(Default::default)
+}
+
+fn mark(directory: &std::path::Path) -> Mark {
+    let Some(dot) = directory
+        .ancestors()
+        .map(|parent| parent.join(".git"))
+        .find(|dot| dot.exists())
+    else {
+        return [None, None];
+    };
+    // In a worktree `.git` is a file that says where the real one is.
+    let folder = match std::fs::read_to_string(&dot) {
+        Ok(text) => match (text.trim().strip_prefix("gitdir:"), dot.parent()) {
+            (Some(path), Some(parent)) => parent.join(path.trim()),
+            _ => dot,
+        },
+        Err(_) => dot,
+    };
+    ["HEAD", "index"].map(|name| {
+        std::fs::metadata(folder.join(name))
+            .and_then(|found| found.modified())
+            .ok()
+    })
+}
+
+/// The wait after a reading: short after a change, doubling while there is none.
+fn next_wait(last: std::time::Duration, changed: bool) -> std::time::Duration {
+    if changed {
+        CACHE_TTL
+    } else {
+        (last * 2).clamp(CACHE_TTL, CACHE_TTL_QUIET)
+    }
+}
 
 fn cache() -> &'static parking_lot::Mutex<Cache> {
     static CACHE: std::sync::OnceLock<parking_lot::Mutex<Cache>> = std::sync::OnceLock::new();
@@ -188,18 +243,35 @@ fn cache() -> &'static parking_lot::Mutex<Cache> {
 }
 
 /// What git says about `directory`, reading again only when the last answer
-/// has gone stale.
+/// has gone stale. A directory where nothing changes is asked less and less
+/// often, up to [`CACHE_TTL_QUIET`]; a commit, checkout or `git add` is seen at
+/// the next look all the same.
 ///
 /// **Blocks.** Running git costs tens of milliseconds and a frame is sixteen,
 /// so this belongs on the thread that refreshes the bar, never on the one that
 /// draws it.
 pub fn read_cached(directory: &std::path::Path) -> Panel {
-    if let Some((at, panel)) = cache().lock().get(directory) {
-        if at.elapsed() < CACHE_TTL {
+    let known = cache().lock().get(directory).cloned();
+    let paced = pace().lock().get(directory).copied();
+    let wait = paced.map_or(CACHE_TTL, |(wait, _)| wait);
+    let mut moved = false;
+    if let Some((at, panel)) = &known {
+        let age = at.elapsed();
+        if age < CACHE_TTL {
+            return panel.clone();
+        }
+        moved = paced.is_some_and(|(_, seen)| seen != mark(directory));
+        if age < wait && !moved {
             return panel.clone();
         }
     }
+    // Taken before git runs, so a commit made meanwhile is not missed.
+    let seen = mark(directory);
     let panel = read(directory);
+    let changed = moved || known.map_or(true, |(_, before)| before != panel);
+    pace()
+        .lock()
+        .insert(directory.to_path_buf(), (next_wait(wait, changed), seen));
     cache().lock().insert(
         directory.to_path_buf(),
         (std::time::Instant::now(), panel.clone()),
@@ -470,6 +542,39 @@ mod tests {
     /// Checked against the catalogue rather than against English words: the
     /// front end is translated, and a test that expects English passes or
     /// fails depending on the machine's language.
+    #[test]
+    fn a_quiet_directory_is_asked_less_often_and_a_change_resets_it() {
+        let mut wait = CACHE_TTL;
+        let mut reads = 0;
+        let mut spent = std::time::Duration::ZERO;
+        while spent < std::time::Duration::from_secs(3600) {
+            wait = next_wait(wait, false);
+            spent += wait;
+            reads += 1;
+        }
+        // Every two seconds it would be 1800.
+        assert!(reads < 130, "{reads}");
+        assert_eq!(wait, CACHE_TTL_QUIET);
+        assert_eq!(next_wait(wait, true), CACHE_TTL);
+    }
+
+    #[test]
+    fn a_checkout_or_an_add_is_noticed_without_running_git() {
+        let base = std::env::temp_dir().join(format!("unterm-git-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let real = base.join("repo/.git/worktrees/w");
+        let inner = base.join("w/src");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(base.join("w/.git"), format!("gitdir: {}\n", real.display())).unwrap();
+        std::fs::write(real.join("HEAD"), "ref: refs/heads/a").unwrap();
+        let before = mark(&inner);
+        assert!(before[0].is_some() && before[1].is_none(), "{before:?}");
+        std::fs::write(real.join("index"), "x").unwrap();
+        assert_ne!(mark(&inner), before);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn a_missing_git_does_not_claim_the_folder_is_untracked() {
         let no_git = Panel::NoGit.heading();
